@@ -617,3 +617,16 @@ enum UpdatesGroupingMode {
     UpdatesGroupingMode.expanded => context.l10n.updatesGroupingModeExpanded,
   };
 }
+
+/// Reading order for panels within a single page during Guided Reading.
+enum GuidedPanelDirection {
+  rightToLeft,
+  leftToRight;
+
+  bool get isRightToLeft => this == GuidedPanelDirection.rightToLeft;
+
+  String toLocale(BuildContext context) => switch (this) {
+    GuidedPanelDirection.rightToLeft => context.l10n.guidedPanelDirectionRTL,
+    GuidedPanelDirection.leftToRight => context.l10n.guidedPanelDirectionLTR,
+  };
+}

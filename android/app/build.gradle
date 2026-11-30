@@ -44,7 +44,7 @@ android {
 
     defaultConfig {
         applicationId "io.github.aaronbamblett.tsumiru"
-        minSdk flutter.minSdkVersion // raised for flutter_foreground_task (Android 6.0+)
+        minSdk Math.max(flutter.minSdkVersion, 24) // LiteRT 2.3.0 requires API 24+
         targetSdk flutter.targetSdkVersion
         versionCode flutterVersionCode.toInteger()
         versionName flutterVersionName
@@ -87,4 +87,9 @@ flutter {
 
 dependencies {
     coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.5'
+    // In-process libavif + libdav1d decoder (handles AV1 High / yuv444p without Android HeifDecoderImpl)
+    implementation 'org.aomedia.avif.android:avif:1.3.0.841110fd'
+    // On-device distilled manga panel detector (bundled runtime for non-Play sideloaded devices)
+    implementation 'com.google.ai.edge.litert:litert:2.3.0'
+    implementation 'com.google.ai.edge.litert:litert-gpu:2.3.0'
 }

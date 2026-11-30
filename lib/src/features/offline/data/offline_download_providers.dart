@@ -238,70 +238,157 @@ double? offlineChapterProgress(Ref ref, int chapterId) {
 }
 
 /// Pins a manual save; queues server fetching if needed. No-op without a synced local row.
-Future<void> saveChapterToDevice(WidgetRef ref, int chapterId) {
+Future<void> saveChapterToDevice(WidgetRef ref, int chapterId) =>
+    saveChaptersToDevice(ref, [chapterId]);
+
+/// Pins and queues a batch of manual offline saves in the provided order.
+///
+/// Captures the root [ProviderContainer] synchronously so navigating away from
+/// the manga screen never aborts queueing, and batches DB writes and the server
+/// download mutation into a single pass instead of one round-trip per chapter.
+Future<void> saveChaptersToDevice(WidgetRef ref, List<int> chapterIds) {
+  final orderedIds = <int>[];
+  final seen = <int>{};
+  for (final id in chapterIds) {
+    if (seen.add(id)) orderedIds.add(id);
+  }
+  if (orderedIds.isEmpty) return Future.value();
   final read = ProviderScope.containerOf(ref.context, listen: false).read;
+  return saveChaptersToDeviceWithRead(read, orderedIds);
+}
+
+/// Container-scoped implementation of [saveChaptersToDevice], safe to outlive
+/// any widget [BuildContext].
+Future<void> saveChaptersToDeviceWithRead(
+  ReadFn read,
+  List<int> chapterIds,
+) {
+  final orderedIds = <int>[];
+  final seen = <int>{};
+  for (final id in chapterIds) {
+    if (seen.add(id)) orderedIds.add(id);
+  }
+  if (orderedIds.isEmpty) return Future.value();
   return _trackForegroundWrite(read, (current) async {
     final coordinator = read(offlineDownloadCoordinatorProvider);
     if (coordinator == null) return;
-    final repo = read(offlineRepositoryProvider);
     final db = read(offlineDatabaseProvider);
-    final chapter = await repo.chapterById(chapterId);
-    if (!current() || chapter == null) return;
+    final chaptersById = await db.chaptersByIds(orderedIds);
+    final chapters = <OfflineChapter>[
+      for (final id in orderedIds) ?chaptersById[id],
+    ];
+    if (!current() || chapters.isEmpty) return;
     try {
       await verifyDownloadPermission(read);
       if (!current()) return;
-      final pinned = await db.transaction(() async {
-        final latest = await db.chapterById(chapterId);
-        if (!current() ||
-            latest == null ||
-            latest.downloadGeneration != chapter.downloadGeneration) {
-          return false;
+
+      final pinnedChapters = <OfflineChapter>[];
+      await db.transaction(() async {
+        final latestById = await db.chaptersByIds([
+          for (final c in chapters) c.id,
+        ]);
+        if (!current()) return;
+        for (final chapter in chapters) {
+          final latest = latestById[chapter.id];
+          if (latest == null ||
+              latest.downloadGeneration != chapter.downloadGeneration) {
+            continue;
+          }
+          await db.setChapterPinned(chapter.id, true);
+          pinnedChapters.add(chapter);
         }
-        await db.setChapterPinned(chapterId, true);
-        return true;
       });
-      if (!current() || !pinned) return;
-      var serverHasIt = chapter.serverIsDownloaded;
-      if (serverHasIt) {
+      if (!current() || pinnedChapters.isEmpty) return;
+
+      // Verify server-side download status in O(mangas) instead of O(chapters).
+      final serverDownloaded = <int, bool>{
+        for (final c in pinnedChapters) c.id: c.serverIsDownloaded,
+      };
+      final claimingServer = [
+        for (final c in pinnedChapters)
+          if (c.serverIsDownloaded) c,
+      ];
+      if (claimingServer.length == 1) {
+        final only = claimingServer.first;
         final fresh = await read(
           mangaBookRepositoryProvider,
-        ).getChapter(chapterId: chapterId);
+        ).getChapter(chapterId: only.id);
         if (!current()) return;
-        serverHasIt = fresh?.user.isDownloaded ?? serverHasIt;
+        serverDownloaded[only.id] =
+            fresh?.user.isDownloaded ?? only.serverIsDownloaded;
+      } else if (claimingServer.length > 1) {
+        final mangaIds = {for (final c in claimingServer) c.mangaId};
+        final mangaRepo = read(mangaBookRepositoryProvider);
+        for (final mangaId in mangaIds) {
+          final stored = await mangaRepo.getStoredChapterList(mangaId);
+          if (!current()) return;
+          if (stored == null) continue;
+          for (final dto in stored) {
+            if (serverDownloaded.containsKey(dto.id)) {
+              serverDownloaded[dto.id] = dto.user.isDownloaded.ifNull();
+            }
+          }
+        }
       }
-      if (!serverHasIt) {
-        await verifyDownloadPermission(read);
-        if (!current()) return;
+
+      final needsServerIds = <int>[
+        for (final chapter in pinnedChapters)
+          if (!(serverDownloaded[chapter.id] ?? chapter.serverIsDownloaded))
+            chapter.id,
+      ];
+      if (needsServerIds.isNotEmpty) {
+        if (claimingServer.isNotEmpty) {
+          await verifyDownloadPermission(read);
+          if (!current()) return;
+        }
         await read(
           downloadsRepositoryProvider,
-        ).addChaptersBatchToDownloadQueue([chapterId]);
+        ).addChaptersBatchToDownloadQueue(needsServerIds);
         if (!current()) return;
       }
+
       // Adoption is best-effort: the active worker may hold the storage lock, but queueing remains valid.
       await adoptWorkerObligations(read);
-      final queuedGeneration = await db.transaction(() async {
-        final latest = await db.chapterById(chapterId);
-        if (!current() ||
-            latest == null ||
-            latest.downloadGeneration != chapter.downloadGeneration) {
-          return null;
+      if (!current()) return;
+
+      final queuedGenerations = <int, int>{};
+      await db.transaction(() async {
+        final latestById = await db.chaptersByIds([
+          for (final c in pinnedChapters) c.id,
+        ]);
+        if (!current()) return;
+        for (final chapter in pinnedChapters) {
+          final latest = latestById[chapter.id];
+          if (latest == null ||
+              latest.downloadGeneration != chapter.downloadGeneration) {
+            continue;
+          }
+          await db.resetServerFetchAttempts(chapter.id);
+          await coordinator.queueChapter(
+            chapter.id,
+            allowErrored: true,
+            expectedGeneration: chapter.downloadGeneration,
+          );
         }
-        await db.resetServerFetchAttempts(chapterId);
-        await coordinator.queueChapter(
-          chapterId,
-          allowErrored: true,
-          expectedGeneration: chapter.downloadGeneration,
-        );
-        final queued = await db.chapterById(chapterId);
-        return queued?.deviceState == OfflineDeviceState.queued
-            ? queued!.downloadGeneration
-            : null;
+        final afterQueueById = await db.chaptersByIds([
+          for (final c in pinnedChapters) c.id,
+        ]);
+        for (final chapter in pinnedChapters) {
+          final queued = afterQueueById[chapter.id];
+          if (queued?.deviceState == OfflineDeviceState.queued) {
+            queuedGenerations[chapter.id] = queued!.downloadGeneration;
+          }
+        }
       });
-      if (!current() || queuedGeneration == null) return;
-      final queued = await db.chapterById(chapterId);
-      if (current() &&
-          queued?.downloadGeneration == queuedGeneration &&
-          queued?.deviceState == OfflineDeviceState.queued) {
+      if (!current() || queuedGenerations.isEmpty) return;
+
+      final afterById = await db.chaptersByIds(queuedGenerations.keys.toList());
+      final hasStillQueued = queuedGenerations.entries.any((entry) {
+        final row = afterById[entry.key];
+        return row?.downloadGeneration == entry.value &&
+            row?.deviceState == OfflineDeviceState.queued;
+      });
+      if (current() && hasStillQueued) {
         await read(downloadStarterProvider)(userInitiated: true);
       }
     } catch (error) {
@@ -312,13 +399,21 @@ Future<void> saveChapterToDevice(WidgetRef ref, int chapterId) {
         await pauseDownloadsForPermission(read);
         await db.transaction(() async {
           if (!current()) return;
-          final latest = await db.chapterById(chapterId);
-          if (latest == null ||
-              latest.downloadGeneration != chapter.downloadGeneration ||
-              latest.deviceState == OfflineDeviceState.downloaded) {
-            return;
+          final latestById = await db.chaptersByIds([
+            for (final c in chapters) c.id,
+          ]);
+          for (final chapter in chapters) {
+            final latest = latestById[chapter.id];
+            if (latest == null ||
+                latest.downloadGeneration != chapter.downloadGeneration ||
+                latest.deviceState == OfflineDeviceState.downloaded) {
+              continue;
+            }
+            await db.setChapterDeviceState(
+              chapter.id,
+              OfflineDeviceState.error,
+            );
           }
-          await db.setChapterDeviceState(chapterId, OfflineDeviceState.error);
         });
       }
       rethrow;

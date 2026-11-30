@@ -6,6 +6,7 @@
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../features/hotkeys/presentation/gamepad_navigation.dart';
 import '../../utils/extensions/custom_extensions.dart';
 import '../count_pill.dart';
 import 'desktop_page_frame.dart';
@@ -26,20 +27,22 @@ class DesktopViewSwitchBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.fromLTRB(24, 12, 12, 12)
-          .onDesktopPageLine(context, top: true),
-      decoration: BoxDecoration(
-        border: Border(
-          bottom: BorderSide(color: context.colorScheme.outlineVariant),
+    return GamepadHeaderChrome(
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(24, 12, 12, 12)
+            .onDesktopPageLine(context, top: true),
+        decoration: BoxDecoration(
+          border: Border(
+            bottom: BorderSide(color: context.colorScheme.outlineVariant),
+          ),
         ),
-      ),
-      alignment: Alignment.centerLeft,
-      child: DesktopViewSwitch(
-        labels: labels,
-        counts: counts,
-        selectedIndex: selectedIndex,
-        onChanged: onChanged,
+        alignment: Alignment.centerLeft,
+        child: DesktopViewSwitch(
+          labels: labels,
+          counts: counts,
+          selectedIndex: selectedIndex,
+          onChanged: onChanged,
+        ),
       ),
     );
   }

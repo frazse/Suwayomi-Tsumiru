@@ -47,6 +47,7 @@ import '../../../../manga_details/controller/scanlator_dedup.dart';
 import '../../../controller/auto_scroll_controller.dart';
 import '../../../controller/reader_controller.dart';
 import '../../../controller/reader_settings_model.dart';
+import '../../../upscaler/upscaled_page_image.dart';
 import '../../../utils/download_ahead.dart';
 import '../../../utils/flush_progress_on_lifecycle.dart';
 import '../../../utils/reader_initial_page.dart';
@@ -336,10 +337,12 @@ class MultiChapterContinuousReaderMode extends HookConsumerWidget {
           ),
         );
       }
-      // Defer invalidation outside scroll/layout notifications to avoid writes during build.
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (context.mounted) ref.invalidate(readingHistoryProvider);
-      });
+      // Only invalidate history on chapter completion while reading; reader exit refreshes it once.
+      if (completed) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (context.mounted) ref.invalidate(readingHistoryProvider);
+        });
+      }
     }
 
     void scheduleVisibleProgress(int chapterId, int rel) {
@@ -1304,7 +1307,7 @@ class MultiChapterContinuousReaderMode extends HookConsumerWidget {
         progressIndicatorBuilder: (_, _, progress) =>
             loadingPlaceholder(progress.progress),
         imageBuilder: (context, imageProvider) {
-          final image = Image(
+          final image = UpscaledPageImage(
             image: imageProvider,
             fit: pagesAtNaturalSize ? BoxFit.scaleDown : fit,
             width: pagesAtNaturalSize

@@ -43,6 +43,83 @@ class OfflineSync {
   /// Capture before fetching metadata to order it against concurrent push acknowledgements.
   int get syncGeneration => _db.syncGeneration;
 
+  Future<void> syncMangas(
+    List<MangaDto> mangas, {
+    required int fetchedAtGen,
+  }) => _track(() => _syncMangas(mangas, fetchedAtGen: fetchedAtGen));
+
+  Future<void> _syncMangas(
+    List<MangaDto> mangas, {
+    required int fetchedAtGen,
+  }) async {
+    if (!_current || mangas.isEmpty) return;
+    const chunkSize = 40;
+    final settleIds = <int>[];
+    for (var start = 0; start < mangas.length; start += chunkSize) {
+      if (!_current) return;
+      final end = (start + chunkSize).clamp(0, mangas.length);
+      final now = DateTime.now();
+      await _db.transaction(() async {
+        for (var i = start; i < end; i++) {
+          final manga = mangas[i];
+          await _db.upsertMangaMetadata(
+            id: manga.id,
+            title: manga.title,
+            thumbnailUrl: manga.thumbnailUrl,
+            thumbnailUrlLastFetched: manga.thumbnailUrlLastFetched,
+            updatedAt: now,
+            sourceId: manga.source?.id,
+            sourceName: manga.source?.name,
+            sourceLang: manga.source?.lang,
+            sourceContentWarning: manga.source?.contentWarning.name,
+            genre: manga.genre.isEmpty ? null : jsonEncode(manga.genre),
+            status: manga.status.name,
+            unreadCount: manga.user.unreadCount,
+            downloadCount: manga.user.downloadCount,
+            bookmarkCount: manga.user.bookmarkCount,
+            inLibraryAt: manga.user.inLibrary
+                ? manga.user.inLibraryAt
+                : kLibraryRemovedSentinel,
+            latestFetchedAt: manga.latestFetchedChapter?.fetchedAt,
+            latestUploadedAt: manga.latestUploadedChapter?.uploadDate,
+            lastReadAt: manga.user.lastReadChapter?.user.lastReadAt,
+            metaJson: jsonEncode({for (final e in manga.meta) e.key: e.value}),
+            totalChapters: manga.chapters.totalCount,
+            chapterSortMode: chapterSortAxisFromMeta(
+              (key) => manga.meta.firstWhereOrNull((m) => m.key == key)?.value,
+            ),
+          );
+          final skipped = await _db.alignSyncedReadBaseline(
+            manga.id,
+            upToGen: fetchedAtGen,
+          );
+          if (skipped > 0) settleIds.add(manga.id);
+          await _db.replaceMangaCategories(
+            manga.id,
+            manga.categories.nodes.map((c) => c.id).toList(),
+          );
+        }
+      });
+      if (end < mangas.length) {
+        // Yield between chunks so foreground reads (e.g. opening a series) are never starved.
+        await Future<void>.delayed(const Duration(milliseconds: 16));
+      }
+    }
+    if (!_current) return;
+    if (refetchManga != null) {
+      for (final mangaId in settleIds) {
+        if (!_current) return;
+        final retryGen = _db.syncGeneration;
+        final fresh = await refetchManga!(mangaId);
+        if (!_current) return;
+        if (fresh != null && fresh.user.inLibrary) {
+          await _syncManga(fresh, fetchedAtGen: retryGen, isSettleRetry: true);
+        }
+      }
+    }
+    if (_current) await onSynced?.call();
+  }
+
   Future<void> syncManga(
     MangaDto manga, {
     required int fetchedAtGen,

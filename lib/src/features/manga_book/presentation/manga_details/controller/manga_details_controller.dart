@@ -27,8 +27,10 @@ import '../../../../library/domain/category/category_model.dart';
 import '../../../../library/presentation/library/controller/library_manga_list.dart';
 import '../../../data/manga_book/manga_book_repository.dart';
 import '../../../domain/chapter/chapter_model.dart';
+import '../../../domain/chapter/graphql/__generated__/fragment.graphql.dart';
 import '../../../domain/manga/manga_model.dart';
 import '../../upcoming/controller/upcoming_controller.dart';
+import '../../updates/controller/scanlator_auto_read_controller.dart';
 import 'chapter_list_entry.dart';
 import 'scanlator_dedup.dart';
 import 'scanlator_propagation.dart';
@@ -159,6 +161,21 @@ class MangaChapterList extends _$MangaChapterList {
           }
         }),
       );
+      unawaited(
+        Future.microtask(() async {
+          if (!current()) return;
+          final marked = await ref
+              .read(scanlatorAutoReadProvider.notifier)
+              .reconcileChaptersForManga(
+                mangaId: mangaId,
+                chapters: result,
+                invalidateChapterList: false,
+              );
+          if (marked.isNotEmpty && current()) {
+            markChaptersReadLocally(marked.toSet());
+          }
+        }),
+      );
     }
     if (didSourceFetch) {
       // Refresh metadata after scraping; defer invalidation outside the build phase.
@@ -234,6 +251,20 @@ class MangaChapterList extends _$MangaChapterList {
           }
         }),
       );
+      unawaited(
+        ref
+            .read(scanlatorAutoReadProvider.notifier)
+            .reconcileChaptersForManga(
+              mangaId: mangaId,
+              chapters: chapters,
+              invalidateChapterList: false,
+            )
+            .then((marked) {
+              if (marked.isNotEmpty && current()) {
+                markChaptersReadLocally(marked.toSet());
+              }
+            }),
+      );
     }
   }
 
@@ -243,6 +274,27 @@ class MangaChapterList extends _$MangaChapterList {
     final newList = [...current];
     newList[index] = chapter;
     state = AsyncData<List<ChapterDto>?>(newList);
+  }
+
+  void markChaptersReadLocally(Set<int> chapterIds) {
+    if (chapterIds.isEmpty) return;
+    final current = state.value;
+    if (current == null) return;
+    var changed = false;
+    final updated = <ChapterDto>[];
+    for (final c in current) {
+      if (chapterIds.contains(c.id) && !c.user.isRead) {
+        changed = true;
+        updated.add(
+          c.copyWith(user: c.user.copyWith(isRead: true, lastPageRead: 0)),
+        );
+      } else {
+        updated.add(c);
+      }
+    }
+    if (changed) {
+      state = AsyncData<List<ChapterDto>?>(updated);
+    }
   }
 }
 
@@ -598,7 +650,7 @@ AsyncValue<List<ChapterDto>?> mangaChapterListWithFilter(
       list = applyReaderSessionScanlator(
         list,
         scanlatorGroup: readerScanlatorGroup,
-        preferred: preferredScanlators,
+        preferred: filterScanlators ? preferredScanlators : const [],
         offline: offline,
         keepChapterId: keepChapterId,
       );

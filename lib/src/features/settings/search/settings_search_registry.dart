@@ -148,6 +148,16 @@ List<SettingsSearchEntry> get appearanceSettingsSearchEntries => [
     visible: (_, _) => true,
   ),
   SettingsSearchEntry(
+    id: 'gamepadButtonPrompts',
+    title: (_) => 'Controller button prompts',
+    subtitle: (_) => 'Auto, Always on, or Off for gamepad badges',
+    breadcrumb: (l) => '${l.appearance} › ${l.display}',
+    open: (c) => const AppearanceSettingsRoute(
+      highlight: 'gamepadButtonPrompts',
+    ).push(c),
+    visible: (_, _) => true,
+  ),
+  SettingsSearchEntry(
     id: 'mangaThumbnailBackdrop',
     title: (l) => l.mangaThumbnailBackdrop,
     breadcrumb: (l) => '${l.appearance} › ${l.seriesPage}',
@@ -570,6 +580,41 @@ List<SettingsSearchEntry> get readerSettingsSearchEntries => [
     open: (c) =>
         const ReaderSettingsRoute(highlight: 'animatePageTransitions').push(c),
     visible: (_, _) => true,
+  ),
+  SettingsSearchEntry(
+    id: 'guidedReading',
+    title: (l) => l.guidedReading,
+    subtitle: (l) => l.guidedReadingSubtitle,
+    breadcrumb: (l) => '${l.reader} › ${l.readerGroupPagerViewer}',
+    open: (c) => const ReaderSettingsRoute(highlight: 'guidedReading').push(c),
+    visible: (_, _) => true,
+  ),
+  SettingsSearchEntry(
+    id: 'guidedPanelDirection',
+    title: (l) => l.guidedPanelDirection,
+    breadcrumb: (l) => '${l.reader} › ${l.readerGroupPagerViewer}',
+    open: (c) =>
+        const ReaderSettingsRoute(highlight: 'guidedPanelDirection').push(c),
+    visible: (ref, _) => ref.watch(guidedReadingProvider).ifNull(false),
+  ),
+  SettingsSearchEntry(
+    id: 'guidedDisplayCustomization',
+    title: (_) => 'Guided panel zoom & indicator',
+    subtitle: (_) => 'Customize top-screen panel zoom, border, and dimming',
+    breadcrumb: (l) => '${l.reader} › ${l.readerGroupPagerViewer}',
+    open: (c) => const ReaderSettingsRoute(
+      highlight: 'guidedDisplayCustomization',
+    ).push(c),
+    visible: (ref, _) => ref.watch(guidedReadingProvider).ifNull(false),
+  ),
+  SettingsSearchEntry(
+    id: 'dualScreenReader',
+    title: (l) => l.dualScreenReader,
+    subtitle: (l) => l.dualScreenReaderSubtitle,
+    breadcrumb: (l) => '${l.reader} › ${l.readerGroupPagerViewer}',
+    open: (c) =>
+        const ReaderSettingsRoute(highlight: 'dualScreenReader').push(c),
+    visible: (_, _) => !kIsWeb && isAndroidRuntime,
   ),
   SettingsSearchEntry(
     id: 'invertDoublePages',

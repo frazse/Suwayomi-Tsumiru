@@ -76,12 +76,15 @@ class SettingsScreen extends ConsumerWidget {
                       title: context.l10n.reader,
                       onTap: () => const ReaderSettingsRoute().push(context),
                     ),
-                    if (isKeyboardRuntime)
-                      SettingsGroupRow(
-                        icon: FluentIcons.keyboard_24_regular,
-                        title: context.l10n.keyboardShortcuts,
-                        onTap: () => const HotkeysSettingsRoute().push(context),
-                      ),
+                    SettingsGroupRow(
+                      icon: isKeyboardRuntime
+                          ? FluentIcons.keyboard_24_regular
+                          : Icons.sports_esports_rounded,
+                      title: isKeyboardRuntime
+                          ? context.l10n.keyboardShortcuts
+                          : 'Controller & Shortcuts',
+                      onTap: () => const HotkeysSettingsRoute().push(context),
+                    ),
                     if (isAndroidNative)
                       SettingsGroupRow(
                         icon: FluentIcons.alert_24_regular,

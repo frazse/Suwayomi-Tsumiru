@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../constants/navigation_bar_data.dart';
 import '../../features/browse_center/presentation/extension/controller/extension_update_badge.dart';
+import '../../features/hotkeys/presentation/gamepad_button_badge.dart';
 import '../../features/offline/data/offline_nav_status.dart';
 import '../../routes/router_config.dart';
 import '../../utils/extensions/custom_extensions.dart';
@@ -64,33 +65,50 @@ class BigScreenNavigationBar extends ConsumerWidget {
       icon: logoIcon,
     );
 
-    // NavigationRail cannot scroll itself; allow short windows to scroll destinations.
-    return LayoutBuilder(
-      builder: (context, constraints) => SingleChildScrollView(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(minHeight: constraints.maxHeight),
-          child: IntrinsicHeight(
-            child: NavigationRail(
-              useIndicator: true,
-              elevation: 5,
-              extended: false,
-              labelType: NavigationRailLabelType.all,
-              leading: isPhone ? null : leadingIcon,
-              destinations: [
-                for (var i = 0; i < navList.length; i++)
-                  getNavigationRailDestination(
-                    context,
-                    navList[i],
-                    i == selectedIndex,
-                    downloadsPaused,
-                    extensionUpdates,
-                  ),
-              ],
-              selectedIndex: selectedIndex,
-              onDestinationSelected: onDestinationSelected,
+    final showPrompts = ref.watch(gamepadPromptsVisibleProvider);
+
+    return ScrollConfiguration(
+      behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+      child: NavigationRail(
+        useIndicator: true,
+        elevation: 5,
+        extended: false,
+        scrollable: true,
+        leadingAtTop: true,
+        trailingAtBottom: true,
+        labelType: NavigationRailLabelType.all,
+        leading: isPhone
+            ? (showPrompts
+                  ? const Padding(
+                      padding: EdgeInsets.only(top: 2),
+                      child: GamepadButtonBadge(
+                        GamepadButton.l2,
+                        forceVisible: true,
+                      ),
+                    )
+                  : null)
+            : leadingIcon,
+        trailing: isPhone && showPrompts
+            ? const Padding(
+                padding: EdgeInsets.only(top: 4, bottom: 6),
+                child: GamepadButtonBadge(
+                  GamepadButton.r2,
+                  forceVisible: true,
+                ),
+              )
+            : null,
+        destinations: [
+          for (var i = 0; i < navList.length; i++)
+            getNavigationRailDestination(
+              context,
+              navList[i],
+              i == selectedIndex,
+              downloadsPaused,
+              extensionUpdates,
             ),
-          ),
-        ),
+        ],
+        selectedIndex: selectedIndex,
+        onDestinationSelected: onDestinationSelected,
       ),
     );
   }

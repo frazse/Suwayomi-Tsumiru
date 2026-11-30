@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../constants/app_sizes.dart';
 import '../../../features/manga_book/domain/manga/manga_model.dart';
+import '../../../features/manga_book/presentation/reader/guided/dual_screen_controller.dart';
 import '../../server_image.dart';
 import '../../web_route_link.dart';
 import '../widgets/continue_reading_button.dart';
@@ -106,10 +107,15 @@ class _MangaCoverListTileState extends State<MangaCoverListTile> {
           focusColor: Colors.transparent,
           onTapDown: (_) => setState(() => _pointerFocused = true),
           onHover: (hovered) => setState(() => _hovered = hovered),
-          onFocusChange: (focused) => setState(() {
-            _focused = focused;
-            if (!focused) _pointerFocused = false;
-          }),
+          onFocusChange: (focused) {
+            setState(() {
+              _focused = focused;
+              if (!focused) _pointerFocused = false;
+            });
+            if (focused && !_pointerFocused) {
+              DualScreenService.instance.reportFocusedManga(widget.manga);
+            }
+          },
           onTap: widget.onPressed == null
               ? null
               : () {

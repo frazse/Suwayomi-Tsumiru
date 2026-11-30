@@ -25,12 +25,34 @@ extension LastReadChapterProgress on Fragment$MangaDto$user$lastReadChapter {
       user.isRead || user.lastPageRead > 0 || user.lastReadAt != '0';
 }
 
+/// Resolves the best chapter to resume or start reading for [manga]:
+/// an in-progress lastReadChapter first, otherwise firstUnreadChapter,
+/// or the single latest fetched chapter when `unreadCount == 1`.
+int? resolveQuickResumeChapterId(MangaDto manga) {
+  final lastRead = manga.user.lastReadChapter;
+  if (lastRead != null &&
+      !lastRead.user.isRead &&
+      lastRead.hasReadingProgress) {
+    return lastRead.id;
+  }
+  if (manga.user.firstUnreadChapter != null) {
+    return manga.user.firstUnreadChapter!.id;
+  }
+  if (manga.user.unreadCount == 1 && manga.latestFetchedChapter != null) {
+    return manga.latestFetchedChapter!.id;
+  }
+  return null;
+}
+
 extension MangaExtensions on MangaDto {
   MangaMeta get metaData => MangaMeta.fromJson({
     for (final metaItem in meta) metaItem.key: metaItem.value,
   });
 
   int get readChapterCount => chapters.totalCount - user.unreadCount;
+
+  bool get hasStartedReading =>
+      readChapterCount > 0 || (user.lastReadChapter?.hasReadingProgress ?? false);
 
   String? get webUiNotes =>
       readWebUiValue({for (final m in meta) m.key: m.value}, 'notes');

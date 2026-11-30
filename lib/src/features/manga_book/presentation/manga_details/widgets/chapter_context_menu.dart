@@ -447,7 +447,9 @@ Future<void> showChapterContextMenu({
         onTap: () => queueServerDownload(
           context: context,
           ref: ref,
-          chapterIds: [for (final c in targets) c.id],
+          chapterIds: [
+            for (final c in chaptersInReadingOrder(targets)) c.id,
+          ],
           refresh: (_) => refresh(),
         ),
         child: ChapterMenuRow(

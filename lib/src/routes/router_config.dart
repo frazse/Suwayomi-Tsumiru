@@ -427,9 +427,10 @@ class QuickSearchRoute extends ShellRouteData {
   Widget builder(context, state, navigator) =>
       AnnotatedRegion<SystemUiOverlayStyle>(
         value: SystemUiOverlayStyle(
-          systemNavigationBarColor: Theme.of(
-            context,
-          ).colorScheme.surface.withValues(alpha: 0.60),
+          statusBarColor: Colors.transparent,
+          systemStatusBarContrastEnforced: false,
+          systemNavigationBarColor: Colors.transparent,
+          systemNavigationBarContrastEnforced: false,
           systemNavigationBarIconBrightness:
               Theme.of(context).brightness == Brightness.dark
               ? Brightness.light

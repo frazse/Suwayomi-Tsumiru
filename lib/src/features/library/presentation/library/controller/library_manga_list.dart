@@ -84,14 +84,15 @@ Future<List<MangaDto>?> libraryMangaList(Ref ref) async {
     'offlineFirst=$offlineFirst\n',
   );
   if (list != null && fromServer) {
+    final syncedList = list;
     if (sync != null) {
-      for (final manga in list) {
-        unawaited(sync.syncManga(manga, fetchedAtGen: fetchGen));
-      }
-      unawaited(sync.pruneRemovedLibraryManga(list));
+      unawaited(() async {
+        await sync.syncMangas(syncedList, fetchedAtGen: fetchGen);
+        await sync.pruneRemovedLibraryManga(syncedList);
+      }());
     }
     // Warm covers even for unopened series so they remain available offline.
-    unawaited(coverWarmer.warmLibraryCovers(list));
+    unawaited(coverWarmer.warmLibraryCovers(syncedList));
   }
   return list;
 }

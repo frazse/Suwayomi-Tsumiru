@@ -161,10 +161,12 @@ class ReaderScreen extends HookConsumerWidget {
         );
       }
 
-      // Defer history invalidation because this callback may resume during build.
-      WidgetsBinding.instance.addPostFrameCallback(
-        (_) => providerContainer.invalidate(readingHistoryProvider),
-      );
+      // Only invalidate history mid-read on completion; exit refreshes it once.
+      if (isReadingCompleted) {
+        WidgetsBinding.instance.addPostFrameCallback(
+          (_) => providerContainer.invalidate(readingHistoryProvider),
+        );
+      }
     }, [pinnedChapter, pinnedChapterPages, incognitoMode, providerContainer]);
 
     final onPageChanged = useCallback<AsyncValueSetter<int>>((int index) async {
@@ -186,7 +188,8 @@ class ReaderScreen extends HookConsumerWidget {
           mangaId,
           chapterValue.id,
           index,
-          readerScanlatorGroup: readerScanlatorGroup,
+          readerScanlatorGroup:
+              readerScanlatorGroup ?? scanlatorGroupOf(chapterValue),
         ).catchError((Object error) {
           debugPrint('$error');
         }),
@@ -291,10 +294,7 @@ class ReaderScreen extends HookConsumerWidget {
     return PopScope(
       onPopInvokedWithResult: (didPop, _) async {
         if (didPop) {
-          SystemChrome.setEnabledSystemUIMode(
-            SystemUiMode.manual,
-            overlays: SystemUiOverlay.values,
-          );
+          SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
           // Await the progress flush before invalidating lists so they refetch the saved read state.
           debounce.value?.cancel();
           try {
@@ -316,6 +316,7 @@ class ReaderScreen extends HookConsumerWidget {
               );
               providerContainer.invalidate(libraryMangaListProvider);
               providerContainer.invalidate(categoryMangaListProvider);
+              providerContainer.invalidate(readingHistoryProvider);
             });
           }
         }

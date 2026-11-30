@@ -13,8 +13,10 @@ import '../../../../../../constants/app_sizes.dart';
 import '../../../../../../constants/enum.dart';
 import '../../../../../../routes/router_config.dart';
 import '../../../../../../utils/extensions/custom_extensions.dart';
+import '../../../../../../utils/misc/toast/toast.dart';
 import '../../../../../../utils/motion/reduce_motion.dart';
 import '../../../../../../utils/theme/brand.dart';
+import '../../../../../hotkeys/presentation/gamepad_button_badge.dart';
 import '../../../../../offline/presentation/offline_save_button.dart';
 import '../../../../../settings/presentation/reader/widgets/reader_paged_prefs/reader_paged_prefs.dart';
 import '../../../../../settings/presentation/reader/widgets/reader_webtoon_prefs/reader_webtoon_prefs.dart';
@@ -24,6 +26,7 @@ import '../../../../widgets/download_status_icon.dart';
 import '../../../manga_details/controller/manga_details_controller.dart';
 import '../../../manga_details/controller/scanlator_dedup.dart';
 import '../../controller/reader_settings_model.dart';
+import '../../upscaler/page_upscaler_provider.dart';
 import '../../utils/reader_mode_kind.dart';
 import '../brand_page_seekbar.dart';
 import '../reader_mode/infinity_continuous/measure_size.dart';
@@ -90,6 +93,13 @@ class ReaderBottomControls extends ConsumerWidget {
     final cropBorders = isPagedMode
         ? ref.watch(cropBordersProvider).ifNull()
         : ref.watch(cropBordersWebtoonProvider).ifNull();
+    final upscalerMode = ref.watch(pageUpscalerModeProvider);
+
+    void cycleUpscaler() async {
+      final next = await ref.read(pageUpscalerModeProvider.notifier).cycle();
+      if (!context.mounted) return;
+      ref.read(toastProvider)?.show('Upscaler: ${next.label}');
+    }
 
     void toggleCropBorders() {
       if (isPagedMode) {
@@ -124,20 +134,25 @@ class ReaderBottomControls extends ConsumerWidget {
         );
         ref.read(chromeExtentsProvider.notifier).update(next);
       },
-      child: ExcludeFocus(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
           children: [
             if (useBottomSeekBar) ...[
               Row(
                 children: [
-                  Card(
-                    shape: const CircleBorder(),
-                    elevation: 0,
-                    color: readerNavSurface(context.theme.colorScheme),
-                    child: IconButton(
-                      onPressed: chapterButtons.leading,
-                      icon: const Icon(FluentIcons.previous_24_filled),
+                  GamepadIconPrompt(
+                    button: isRTLReaderMode(resolvedReaderMode)
+                        ? GamepadButton.r2
+                        : GamepadButton.l2,
+                    enabled: chapterButtons.leading != null,
+                    child: Card(
+                      shape: const CircleBorder(),
+                      elevation: 0,
+                      color: readerNavSurface(context.theme.colorScheme),
+                      child: IconButton(
+                        onPressed: chapterButtons.leading,
+                        icon: const Icon(FluentIcons.previous_24_filled),
+                      ),
                     ),
                   ),
                   Expanded(
@@ -150,13 +165,19 @@ class ReaderBottomControls extends ConsumerWidget {
                       capsuleColor: readerNavSurface(context.theme.colorScheme),
                     ),
                   ),
-                  Card(
-                    shape: const CircleBorder(),
-                    elevation: 0,
-                    color: readerNavSurface(context.theme.colorScheme),
-                    child: IconButton(
-                      onPressed: chapterButtons.trailing,
-                      icon: const Icon(FluentIcons.next_24_filled),
+                  GamepadIconPrompt(
+                    button: isRTLReaderMode(resolvedReaderMode)
+                        ? GamepadButton.l2
+                        : GamepadButton.r2,
+                    enabled: chapterButtons.trailing != null,
+                    child: Card(
+                      shape: const CircleBorder(),
+                      elevation: 0,
+                      color: readerNavSurface(context.theme.colorScheme),
+                      child: IconButton(
+                        onPressed: chapterButtons.trailing,
+                        icon: const Icon(FluentIcons.next_24_filled),
+                      ),
                     ),
                   ),
                 ],
@@ -199,13 +220,37 @@ class ReaderBottomControls extends ConsumerWidget {
                       ),
                       onPressed: toggleCropBorders,
                     ),
-                    if (isPagedMode && !dualPageSplitPaged)
+                    if (isPagedMode)
+                      GamepadIconPrompt(
+                        button: GamepadButton.x,
+                        child: IconButton(
+                          tooltip: context.l10n.guidedReading,
+                          icon: Icon(
+                            settingsModel.guidedReading
+                                ? FluentIcons.grid_24_filled
+                                : FluentIcons.grid_24_regular,
+                          ),
+                          onPressed: () => ref
+                              .read(
+                                readerSettingsModelProvider(
+                                  chapter.mangaId,
+                                ).notifier,
+                              )
+                              .setGuidedReading(!settingsModel.guidedReading),
+                        ),
+                      ),
+                    if (isPagedMode &&
+                        !dualPageSplitPaged &&
+                        !settingsModel.guidedReading)
                       IconButton(
                         tooltip: context.l10n.pageLayout,
                         icon: Icon(_pageLayoutIcon(pageLayout)),
                         onPressed: togglePageLayout,
                       ),
-                    if (isPagedMode && wantDouble && !dualPageSplitPaged)
+                    if (isPagedMode &&
+                        wantDouble &&
+                        !dualPageSplitPaged &&
+                        !settingsModel.guidedReading)
                       IconButton(
                         tooltip: context.l10n.offsetDoublePages,
                         icon: Icon(
@@ -222,6 +267,18 @@ class ReaderBottomControls extends ConsumerWidget {
                             .setOffsetDoublePages(!offsetDoublePages),
                       ),
                     IconButton(
+                      tooltip: 'Upscaler: ${upscalerMode.label}',
+                      icon: Icon(
+                        upscalerMode == PageUpscalerMode.off
+                            ? FluentIcons.sparkle_24_regular
+                            : FluentIcons.sparkle_24_filled,
+                        color: upscalerMode == PageUpscalerMode.off
+                            ? null
+                            : context.theme.colorScheme.primary,
+                      ),
+                      onPressed: cycleUpscaler,
+                    ),
+                    IconButton(
                       tooltip: context.l10n.settings,
                       onPressed: onOpenSettings,
                       icon: const Icon(FluentIcons.settings_24_regular),
@@ -232,7 +289,6 @@ class ReaderBottomControls extends ConsumerWidget {
             ),
           ],
         ),
-      ),
     );
   }
 }

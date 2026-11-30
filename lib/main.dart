@@ -128,6 +128,9 @@ Future<void> _startApp() async {
   }
 
   SystemChrome.setPreferredOrientations(DeviceOrientation.values);
+  if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+    unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
+  }
   GoRouter.optionURLReflectsImperativeAPIs = true;
 
   final container = _createSessionContainer(packageInfo, sharedPreferences);

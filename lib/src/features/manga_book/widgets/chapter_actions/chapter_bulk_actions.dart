@@ -256,6 +256,20 @@ Future<void> keepChapterOffline(WidgetRef ref, int chapterId) =>
 Future<void> removeChapterFromDevice(WidgetRef ref, int chapterId) =>
     confirmDeleteChapterFromDevice(ref, chapterId);
 
+/// Orders chapters earliest-first (reading order) per manga so bulk downloads
+/// and keep-offline always start from the first chapter rather than the latest
+/// when chapter lists are displayed newest-first.
+List<ChapterDto> chaptersInReadingOrder(List<ChapterDto> chapters) =>
+    [...chapters]..sort((a, b) {
+      final byManga = a.mangaId.compareTo(b.mangaId);
+      if (byManga != 0) return byManga;
+      final byOrder = a.sourceOrder.compareTo(b.sourceOrder);
+      if (byOrder != 0) return byOrder;
+      final byNumber = a.chapterNumber.compareTo(b.chapterNumber);
+      if (byNumber != 0) return byNumber;
+      return a.id.compareTo(b.id);
+    });
+
 Future<void> keepChaptersOffline({
   required BuildContext context,
   required WidgetRef ref,
@@ -271,18 +285,24 @@ Future<void> keepChaptersOffline({
       )) {
     return;
   }
-  var failures = 0;
-  for (final chapter in chapters) {
-    try {
-      await saveChapterToDevice(ref, chapter.id);
-    } catch (_) {
-      failures++;
+  if (!context.mounted) return;
+  final toast = ref.read(toastProvider);
+  final orderedIds = [
+    for (final chapter in chaptersInReadingOrder(chapters)) chapter.id,
+  ];
+  try {
+    await saveChaptersToDevice(ref, orderedIds);
+    if (context.mounted) {
+      toast?.show(context.l10n.queued);
+    }
+  } catch (_) {
+    if (context.mounted) {
+      toast?.showError(context.l10n.errorSomethingWentWrong);
     }
   }
-  if (failures > 0 && context.mounted) {
-    ref.read(toastProvider)?.showError(context.l10n.errorSomethingWentWrong);
+  if (context.mounted) {
+    await refresh(true);
   }
-  await refresh(true);
 }
 
 Future<void> queueServerDownload({
@@ -370,6 +390,7 @@ Future<bool> deleteChaptersFromServerWithConfirm({
   required BuildContext context,
   required WidgetRef ref,
   required List<ChapterDto> chapters,
+  bool requireConfirm = true,
 }) async {
   if (chapters.isEmpty) return false;
   final containerRead = ProviderScope.containerOf(context, listen: false).read;
@@ -387,35 +408,38 @@ Future<bool> deleteChaptersFromServerWithConfirm({
         ],
       ),
   ];
-  final onDevice =
-      await repo?.deviceDownloadedCount([for (final c in chapters) c.id]) ?? 0;
-  if (!context.mounted) return false;
-  final ok =
-      await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text(ctx.l10n.delete),
-          content: Text(
-            [
-              ctx.l10n.deleteChaptersConfirm,
-              if (onDevice > 0) ctx.l10n.offlineBulkDeleteWarning(onDevice),
-            ].join('\n\n'),
+  if (requireConfirm) {
+    final onDevice =
+        await repo?.deviceDownloadedCount([for (final c in chapters) c.id]) ??
+        0;
+    if (!context.mounted) return false;
+    final ok =
+        await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text(ctx.l10n.delete),
+            content: Text(
+              [
+                ctx.l10n.deleteChaptersConfirm,
+                if (onDevice > 0) ctx.l10n.offlineBulkDeleteWarning(onDevice),
+              ].join('\n\n'),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(ctx.l10n.cancel),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(ctx.l10n.delete),
+              ),
+            ],
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: Text(ctx.l10n.cancel),
-            ),
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: Text(ctx.l10n.delete),
-            ),
-          ],
-        ),
-        animationStyle: context.motionStyle,
-      ) ??
-      false;
-  if (!ok) return false;
+          animationStyle: context.motionStyle,
+        ) ??
+        false;
+    if (!ok) return false;
+  }
   final result = await AsyncValue.guard(
     () => ref.read(mangaBookRepositoryProvider).deleteChapters(deleteIds),
   );

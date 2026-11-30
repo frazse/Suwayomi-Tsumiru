@@ -17,6 +17,7 @@ import '../../widgets/settings_group_card/settings_group_card.dart';
 import 'widgets/app_language/app_language_tile.dart';
 import 'widgets/app_theme_selector/app_theme_providers.dart';
 import 'widgets/app_theme_selector/app_theme_selector.dart';
+import 'widgets/gamepad_prompts_tile.dart';
 import 'widgets/grid_cover_width_slider/grid_cover_width_slider.dart';
 import 'widgets/is_true_black/is_true_black_tile.dart';
 import 'widgets/manga_thumbnail_backdrop/manga_thumbnail_backdrop_tile.dart';
@@ -79,6 +80,10 @@ class AppearanceScreen extends ConsumerWidget {
                     SettingsHighlightTarget(
                       id: 'mangaGridSize',
                       child: GridCoverWidthSlider(),
+                    ),
+                    SettingsHighlightTarget(
+                      id: 'gamepadButtonPrompts',
+                      child: GamepadPromptsTile(),
                     ),
                   ],
                 ),

@@ -15,6 +15,7 @@ import '../../domain/chapter/chapter_model.dart';
 import '../../domain/chapter_page/chapter_page_model.dart';
 import '../../domain/manga/manga_model.dart';
 import '../../domain/update_status/update_status_model.dart';
+import '../../domain/updates/catch_up_entry.dart';
 import '../../domain/updates/updates_filter.dart';
 import './graphql/__generated__/query.graphql.dart';
 
@@ -140,6 +141,88 @@ class UpdatesRepository {
       chapters.addAll(page);
       if (page.length < pageSize) return chapters;
     }
+  }
+
+  /// Counts unread chapters per candidate manga whose `fetchedAt` is strictly
+  /// after that manga's `lastReadAt`. Only candidates with `unreadCount > 1`
+  /// and `latestFetchedAt > lastReadAt` are queried; series with 1 unread
+  /// chapter are resolved in-memory without a network call.
+  Future<Map<int, int>> countNewUnreadChaptersSinceLastRead(
+    List<MangaDto> mangas, {
+    Set<int> excludedCategoryIds = const {},
+    int? defaultCategoryId = 0,
+  }) async {
+    final candidates = multiUnreadNewReleaseCandidates(
+      mangas,
+      excludedCategoryIds: excludedCategoryIds,
+      defaultCategoryId: defaultCategoryId,
+    );
+    if (candidates.isEmpty) return const {};
+
+    final lastReadByManga = <int, DateTime>{};
+    DateTime? minLastRead;
+    for (final manga in candidates) {
+      final lastReadAt = manga.user.lastReadChapter?.user.lastReadAt.parseTimestamp;
+      if (lastReadAt == null) continue;
+      lastReadByManga[manga.id] = lastReadAt;
+      if (minLastRead == null || lastReadAt.isBefore(minLastRead)) {
+        minLastRead = lastReadAt;
+      }
+    }
+    if (lastReadByManga.isEmpty || minLastRead == null) return const {};
+
+    const pageSize = 200;
+    const maxPages = 5;
+    final counts = <int, int>{};
+    final minEpochSec = '${minLastRead.millisecondsSinceEpoch ~/ 1000}';
+
+    for (var pageNo = 0; pageNo < maxPages; pageNo++) {
+      final page =
+          await client
+              .query$GetChapterWithMangaPage(
+                Options$Query$GetChapterWithMangaPage(
+                  variables: Variables$Query$GetChapterWithMangaPage(
+                    filter: Input$ChapterFilterInput(
+                      inLibrary: Input$BooleanFilterInput(equalTo: true),
+                      isRead: Input$BooleanFilterInput(equalTo: false),
+                      fetchedAt: Input$LongFilterInput(
+                        greaterThan: minEpochSec,
+                      ),
+                    ),
+                    first: pageSize,
+                    offset: pageNo * pageSize,
+                    order: [
+                      Input$ChapterOrderInput(
+                        by: Enum$ChapterOrderBy.FETCHED_AT,
+                        byType: Enum$SortOrder.DESC,
+                      ),
+                      Input$ChapterOrderInput(
+                        by: Enum$ChapterOrderBy.ID,
+                        byType: Enum$SortOrder.DESC,
+                      ),
+                    ],
+                  ),
+                ),
+              )
+              .getData((data) => data.chapters.nodes) ??
+          const <ChapterWithMangaDto>[];
+
+      for (final chapter in page) {
+        final fetchedAt = chapter.fetchedAt.parseTimestamp;
+        if (fetchedAt == null) continue;
+        if (!fetchedAt.isAfter(minLastRead)) {
+          return counts;
+        }
+        final candidateLastRead = lastReadByManga[chapter.mangaId];
+        if (candidateLastRead != null && fetchedAt.isAfter(candidateLastRead)) {
+          counts[chapter.mangaId] = (counts[chapter.mangaId] ?? 0) + 1;
+        }
+      }
+
+      if (page.length < pageSize) break;
+    }
+
+    return counts;
   }
 
   Future<void> fetchUpdates({

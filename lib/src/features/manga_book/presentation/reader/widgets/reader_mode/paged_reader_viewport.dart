@@ -16,6 +16,8 @@ import '../../../../../../constants/enum.dart';
 import '../../../../../../utils/crash/diagnostics.dart';
 import '../../../../../../utils/motion/reduce_motion.dart';
 import '../../../../../../widgets/custom_circular_progress_indicator.dart';
+import '../../guided/guided_reading_prefs.dart';
+import '../../guided/panel_detector.dart';
 import '../reader_wrapper.dart';
 import 'double_page_view.dart';
 import 'paged_display_window.dart';
@@ -71,6 +73,8 @@ class PagedReaderController {
 
   void jumpToRaw(int rawIndex) => _state?.jumpToRaw(rawIndex);
 
+  void jumpToPanel(int panelIndex) => _state?.jumpToPanel(panelIndex);
+
   void next() => _state?.moveByCommand(1);
 
   void previous() => _state?.moveByCommand(-1);
@@ -80,6 +84,10 @@ class PagedReaderController {
   bool get isAtLast => _state?.isAtLastDisplay ?? false;
 
   bool get isIdle => _state?._isIdle ?? true;
+
+  int get currentPanelIndex => _state?._currentPanelIndex ?? 0;
+
+  int get currentPanelCount => _state?._currentPanels.length ?? 1;
 
   /// Test-only displacement by [progress] of one page turn.
   @visibleForTesting
@@ -114,6 +122,11 @@ class PagedReaderViewport extends StatefulWidget {
     required this.disableZoomIn,
     required this.disableZoomOut,
     required this.navigateToPan,
+    this.guidedReading = false,
+    this.guidedDisplaySettings = const GuidedDisplaySettings(),
+    this.panelsForPage,
+    this.onPageNaturalSizeResolved,
+    this.onGuidedPanelChanged,
     this.onIdle,
     this.onReachedStartEdge,
     this.onReachedEndEdge,
@@ -165,6 +178,18 @@ class PagedReaderViewport extends StatefulWidget {
   final bool disableZoomIn;
   final bool disableZoomOut;
   final bool navigateToPan;
+
+  /// Panel-by-panel guided reading on the top screen.
+  final bool guidedReading;
+  final GuidedDisplaySettings guidedDisplaySettings;
+  final List<PanelRect>? Function(int chapterId, int raw)? panelsForPage;
+  final void Function(int chapterId, int raw)? onPageNaturalSizeResolved;
+  final void Function(
+    int chapterId,
+    int raw,
+    int panelIndex,
+    int panelCount,
+  )? onGuidedPanelChanged;
 
   @override
   State<PagedReaderViewport> createState() => _PagedReaderViewportState();
@@ -261,6 +286,13 @@ class _PagedReaderViewportState extends State<PagedReaderViewport>
   Animation<Offset>? _zoomOffsetTween;
   _PageZoomController? _zoomAnimationTarget;
 
+  int _currentPanelIndex = 0;
+  bool _pendingBackwardLastPanel = false;
+  bool _guidedOverviewOverride = false;
+  double _guidedTargetScale = 1.0;
+  PanelRect? _lastFramedPanel;
+  bool _guidedSwipeActive = false;
+
   @override
   void initState() {
     super.initState();
@@ -328,6 +360,38 @@ class _PagedReaderViewportState extends State<PagedReaderViewport>
       _clearPendingTap();
     }
     _syncZoomBounds();
+    if (!oldWidget.guidedReading && widget.guidedReading) {
+      _currentPanelIndex = 0;
+      _pendingBackwardLastPanel = false;
+      _guidedOverviewOverride = false;
+      _lastFramedPanel = null;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _frameActiveGuidedPanel(animate: true);
+      });
+    } else if (oldWidget.guidedReading && !widget.guidedReading) {
+      _currentPanelIndex = 0;
+      _pendingBackwardLastPanel = false;
+      _guidedOverviewOverride = false;
+      _lastFramedPanel = null;
+      _guidedTargetScale = 1.0;
+      final zoom = _currentZoomOrNull;
+      if (zoom != null) {
+        zoom.allowGuidedCentering = false;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            _animateZoomTo(zoom, (scale: zoom.baseScale, offset: Offset.zero));
+          }
+        });
+      }
+    } else if (widget.guidedReading) {
+      if (oldWidget.guidedDisplaySettings.panelZoomPercent !=
+          widget.guidedDisplaySettings.panelZoomPercent) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _frameActiveGuidedPanel(animate: true);
+        });
+      }
+      _reconcileGuidedPanelsOnUpdate();
+    }
   }
 
   @override
@@ -417,24 +481,71 @@ class _PagedReaderViewportState extends State<PagedReaderViewport>
     setState(() {
       _displayIndex = target;
       _dragOffset = 0;
+      _currentPanelIndex = 0;
+      _pendingBackwardLastPanel = false;
+      _guidedOverviewOverride = false;
+      _lastFramedPanel = null;
     });
     _pruneDistantZoom();
     _emitRawPage();
+    if (widget.guidedReading) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _frameActiveGuidedPanel(animate: false);
+      });
+    }
+  }
+
+  void jumpToPanel(int panelIndex) {
+    if (!widget.guidedReading || _isTransitionSlot(_displayIndex)) return;
+    final panels = _currentPanels;
+    if (panels.isEmpty) return;
+    final target = panelIndex.clamp(0, panels.length - 1);
+    _pendingBackwardLastPanel = false;
+    _guidedOverviewOverride = false;
+    setState(() => _currentPanelIndex = target);
+    _frameActiveGuidedPanel(animate: true);
   }
 
   void moveByCommand(int delta) {
     if (delta == 0 || _pageAnimation.isAnimating) return;
     _abandonMotion('command');
+    if (widget.guidedReading && !_isTransitionSlot(_displayIndex)) {
+      _guidedOverviewOverride = false;
+      final panels = _currentPanels;
+      if (delta > 0 && _currentPanelIndex < panels.length - 1) {
+        _pendingBackwardLastPanel = false;
+        setState(() => _currentPanelIndex++);
+        _frameActiveGuidedPanel(animate: true);
+        return;
+      }
+      if (delta < 0 && _currentPanelIndex > 0) {
+        _pendingBackwardLastPanel = false;
+        setState(() => _currentPanelIndex--);
+        _frameActiveGuidedPanel(animate: true);
+        return;
+      }
+      final goingBackward = delta < 0;
+      _animateToDisplay(
+        _displayIndex + (delta > 0 ? 1 : -1),
+        enterAtLastPanel: goingBackward,
+      );
+      return;
+    }
     if (widget.navigateToPan && _panCurrentPage(_commandPanDirection(delta))) {
       return;
     }
     _animateToDisplay(_displayIndex + delta);
   }
 
-  bool get isAtFirstDisplay => _displayIndex <= 0;
+  bool get isAtFirstDisplay =>
+      _displayIndex <= 0 &&
+      (!widget.guidedReading || _currentPanelIndex <= 0);
 
   bool get isAtLastDisplay =>
-      !widget.window.isEmpty && _displayIndex >= widget.window.length - 1;
+      !widget.window.isEmpty &&
+      _displayIndex >= widget.window.length - 1 &&
+      (!widget.guidedReading ||
+          _currentPanelIndex >= _currentPanels.length - 1);
 
   int _clampDisplay(int index) {
     if (widget.window.isEmpty) return 0;
@@ -460,7 +571,99 @@ class _PagedReaderViewportState extends State<PagedReaderViewport>
     if (progress != null) {
       widget.onChapterPageChanged(progress.chapterId, progress.raw);
     }
+    _emitGuidedPanel();
     _notifyIdle();
+  }
+
+  List<PanelRect>? _resolvedPanelsForDisplay(int displayIndex) {
+    if (!widget.guidedReading) return null;
+    if (displayIndex < 0 || displayIndex >= widget.window.length) return null;
+    final item = widget.window.items[displayIndex];
+    if (item is! SpreadDisplay || item.entry.isPair) return null;
+    return widget.panelsForPage?.call(item.chapterId, item.entry.first.raw);
+  }
+
+  List<PanelRect> get _currentPanels {
+    final resolved = _resolvedPanelsForDisplay(_displayIndex);
+    if (resolved == null || resolved.isEmpty) return const [PanelRect.full];
+    return resolved;
+  }
+
+  void _emitGuidedPanel() {
+    final cb = widget.onGuidedPanelChanged;
+    if (cb == null || widget.window.isEmpty) return;
+    final rawInfo = widget.window.displayToChapterRaw(_displayIndex);
+    if (rawInfo == null) return;
+    final panels = _currentPanels;
+    final idx = _currentPanelIndex.clamp(0, panels.length - 1);
+    cb(rawInfo.chapterId, rawInfo.raw, idx, panels.length);
+  }
+
+  void _reconcileGuidedPanelsOnUpdate() {
+    if (!widget.guidedReading || _isTransitionSlot(_displayIndex)) return;
+    final resolved = _resolvedPanelsForDisplay(_displayIndex);
+    if (resolved == null || resolved.isEmpty) return;
+    var nextIndex = _currentPanelIndex;
+    if (_pendingBackwardLastPanel) {
+      nextIndex = resolved.length - 1;
+      _pendingBackwardLastPanel = false;
+    } else if (nextIndex >= resolved.length) {
+      nextIndex = resolved.length - 1;
+    }
+    final targetPanel = resolved[nextIndex];
+    if (nextIndex != _currentPanelIndex || _lastFramedPanel != targetPanel) {
+      _currentPanelIndex = nextIndex;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _frameActiveGuidedPanel(animate: false);
+      });
+    }
+  }
+
+  void _frameActiveGuidedPanel({required bool animate}) {
+    if (!widget.guidedReading || _isTransitionSlot(_displayIndex)) return;
+    final zoom = _currentZoomOrNull;
+    if (zoom == null || zoom._content == null || _viewportSize.isEmpty) {
+      _emitGuidedPanel();
+      return;
+    }
+    zoom.allowGuidedCentering = true;
+    final panels = _currentPanels;
+    _currentPanelIndex = _currentPanelIndex.clamp(0, panels.length - 1);
+    final panel = panels[_currentPanelIndex];
+    _lastFramedPanel = panel;
+
+    final ({double scale, Offset offset}) target;
+    if (_guidedOverviewOverride || (panels.length == 1 && panel.isFullPage)) {
+      _guidedTargetScale = zoom.baseScale;
+      target = (scale: zoom.baseScale, offset: Offset.zero);
+    } else {
+      final content = zoom._content!;
+      final pw = math.max(1.0, panel.width * content.width);
+      final ph = math.max(1.0, panel.height * content.height);
+      final fill = widget.guidedDisplaySettings.panelFillFactor;
+      final scaleX = (_viewportSize.width * fill) / pw;
+      final scaleY = (_viewportSize.height * fill) / ph;
+      final targetScale = math
+          .min(scaleX, scaleY)
+          .clamp(zoom.baseScale, zoom.maxScale)
+          .toDouble();
+      _guidedTargetScale = targetScale;
+      final cx = (panel.centerX - 0.5) * content.width;
+      final cy = (panel.centerY - 0.5) * content.height;
+      final targetOffset = zoom._clampOffsetAt(
+        Offset(-cx * targetScale, -cy * targetScale),
+        targetScale,
+      );
+      target = (scale: targetScale, offset: targetOffset);
+    }
+
+    if (animate && widget.animateTransitions && !context.reduceMotion) {
+      _animateZoomTo(zoom, target);
+    } else {
+      _stopZoomAnimation();
+      zoom.setScaleOffset(target.scale, target.offset);
+    }
+    _emitGuidedPanel();
   }
 
   bool _isTransitionSlot(int index) {
@@ -627,13 +830,37 @@ class _PagedReaderViewportState extends State<PagedReaderViewport>
     }
 
     if (_dragOwner == null && _totalDrag.distance > _touchSlop) {
-      // Only claim panning on an axis with room; cross-axis drift must not swallow a page-turn swipe.
-      if (_currentZoomOrNull?.canPanAlong(_totalDrag) ?? false) {
+      if (widget.guidedReading && !_isTransitionSlot(_displayIndex)) {
+        final zoom = _currentZoomOrNull;
+        final manuallyZoomed =
+            zoom != null && zoom.scale > _guidedTargetScale + 0.08;
+        if (manuallyZoomed && zoom.canPanAlong(_totalDrag)) {
+          _dragOwner = _DragOwner.page;
+        } else {
+          if (!_isMainAxisDrag(_totalDrag)) return;
+          final signedSwipe = -_mainAxisDelta(_totalDrag) * _axisSign;
+          final panels = _currentPanels;
+          final stepsWithinPage =
+              (signedSwipe > 0 && _currentPanelIndex < panels.length - 1) ||
+              (signedSwipe < 0 && _currentPanelIndex > 0);
+          if (stepsWithinPage) {
+            _guidedSwipeActive = true;
+            _dragOwner = _DragOwner.page;
+            return;
+          }
+          _dragOwner = _DragOwner.pager;
+        }
+      } else if (_currentZoomOrNull?.canPanAlong(_totalDrag) ?? false) {
+        // Only claim panning on an axis with room; cross-axis drift must not swallow a page-turn swipe.
         _dragOwner = _DragOwner.page;
       } else {
         if (!_isMainAxisDrag(_totalDrag)) return;
         _dragOwner = _DragOwner.pager;
       }
+    }
+
+    if (_guidedSwipeActive) {
+      return;
     }
 
     switch (_dragOwner) {
@@ -688,6 +915,20 @@ class _PagedReaderViewportState extends State<PagedReaderViewport>
 
     if (_pointers.length == 1) {
       _lastSinglePosition = _pointers.values.single;
+      return;
+    }
+
+    if (_guidedSwipeActive) {
+      final signedDistance = -_mainAxisDelta(_totalDrag) * _axisSign;
+      final signedVelocity = -_mainAxisDelta(releaseVelocity) * _axisSign;
+      if (signedDistance.abs() > _touchSlop * 2 ||
+          signedVelocity.abs() > _pageTurnVelocity * 0.5) {
+        final forward = signedVelocity.abs() > _pageTurnVelocity * 0.5
+            ? signedVelocity > 0
+            : signedDistance > 0;
+        moveByCommand(forward ? 1 : -1);
+      }
+      _resetGesture();
       return;
     }
 
@@ -756,6 +997,7 @@ class _PagedReaderViewportState extends State<PagedReaderViewport>
     _lastSinglePosition = null;
     _totalDrag = Offset.zero;
     _dragOwner = null;
+    _guidedSwipeActive = false;
     _multiTouchActive = false;
     _gestureHadMultiplePointers = false;
     _interruptedByAnimation = false;
@@ -890,6 +1132,11 @@ class _PagedReaderViewportState extends State<PagedReaderViewport>
       _handleSingleTap(position);
       return;
     }
+    if (widget.guidedReading && !_isTransitionSlot(_displayIndex)) {
+      setState(() => _guidedOverviewOverride = !_guidedOverviewOverride);
+      _frameActiveGuidedPanel(animate: true);
+      return;
+    }
     final zoom = _currentZoomOrNull;
     if (zoom == null) {
       _handleSingleTap(position);
@@ -967,7 +1214,11 @@ class _PagedReaderViewportState extends State<PagedReaderViewport>
     final signedVelocity = -releaseVelocity * _axisSign;
     if (signedDistance.abs() > _touchSlop &&
         signedVelocity.abs() > _pageTurnVelocity) {
-      _animateToDisplay(_displayIndex + (signedVelocity > 0 ? 1 : -1));
+      final forward = signedVelocity > 0;
+      _animateToDisplay(
+        _displayIndex + (forward ? 1 : -1),
+        enterAtLastPanel: widget.guidedReading && !forward,
+      );
       return;
     }
 
@@ -977,7 +1228,10 @@ class _PagedReaderViewportState extends State<PagedReaderViewport>
       return;
     }
     if (progress < -_pageTurnThreshold) {
-      _animateToDisplay(_displayIndex - 1);
+      _animateToDisplay(
+        _displayIndex - 1,
+        enterAtLastPanel: widget.guidedReading,
+      );
       return;
     }
     _animateOffsetTo(0);
@@ -1037,7 +1291,7 @@ class _PagedReaderViewportState extends State<PagedReaderViewport>
     _zoomAnimationTarget = null;
   }
 
-  void _animateToDisplay(int targetDisplay) {
+  void _animateToDisplay(int targetDisplay, {bool enterAtLastPanel = false}) {
     // Outer window edges bounce; interior transition cards page normally.
     if (targetDisplay < 0) {
       widget.onReachedStartEdge?.call();
@@ -1062,9 +1316,28 @@ class _PagedReaderViewportState extends State<PagedReaderViewport>
         setState(() {
           _displayIndex = targetDisplay;
           _dragOffset = 0;
+          _guidedOverviewOverride = false;
+          _lastFramedPanel = null;
+          _pendingBackwardLastPanel = enterAtLastPanel;
+          if (widget.guidedReading) {
+            final panels = _currentPanels;
+            _currentPanelIndex = enterAtLastPanel
+                ? math.max(0, panels.length - 1)
+                : 0;
+            if (panels.length > 1 || !panels.first.isFullPage) {
+              _pendingBackwardLastPanel = false;
+            }
+          } else {
+            _currentPanelIndex = 0;
+          }
         });
         _pruneDistantZoom();
         _emitRawPage();
+        if (widget.guidedReading) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) _frameActiveGuidedPanel(animate: false);
+          });
+        }
       },
     );
   }
@@ -1252,6 +1525,7 @@ class _PagedReaderViewportState extends State<PagedReaderViewport>
                 children: [
                   for (final index in _visibleDisplayIndexes())
                     _PositionedDisplayEntry(
+                      key: ValueKey(widget.window.items[index]),
                       axis: widget.axis,
                       offset: _entryOffset(index),
                       child: _buildDisplayEntry(index),
@@ -1280,28 +1554,60 @@ class _PagedReaderViewportState extends State<PagedReaderViewport>
       return widget.transitionBuilder(item);
     }
     final spread = item as SpreadDisplay;
+    final zoomController = _zoomControllerFor(index);
+    final zoomedPage = _ZoomedDisplayEntry(
+      controller: zoomController,
+      child: DoublePageView(
+        entry: spread.entry,
+        pages: widget.window.pagesAt(index)!,
+        pageFit: widget.pageFit,
+        pageSize: widget.pageSize,
+        centerMargin: widget.centerMargin,
+        rotateWide: widget.rotateWide,
+        rotateWideInvert: widget.rotateWideInvert,
+        reversePair: widget.reversePair,
+        onPageWide: (raw, wide) =>
+            widget.onPageWide(spread.chapterId, raw, wide),
+        onNaturalSize: (raw, natural) =>
+            _recordNaturalSize(index, spread, raw, natural),
+        naturalSize: widget.pagesAtNaturalSize,
+        cropBorders: widget.cropBorders,
+      ),
+    );
+
+    PanelRect? indicatorPanel;
+    if (widget.guidedReading &&
+        index == _displayIndex &&
+        !spread.entry.isPair &&
+        widget.guidedDisplaySettings.indicatorStyle !=
+            GuidedIndicatorStyle.off) {
+      final panels = _currentPanels;
+      final active = panels[_currentPanelIndex.clamp(0, panels.length - 1)];
+      if (panels.length > 1 || !active.isFullPage) {
+        indicatorPanel = active;
+      }
+    }
+
     // Clipped to its own slot: a page rendered larger than the screen (Original
     // size) must not paint over the pages either side of it.
     return ClipRect(
-      child: _ZoomedDisplayEntry(
-        controller: _zoomControllerFor(index),
-        child: DoublePageView(
-          entry: spread.entry,
-          pages: widget.window.pagesAt(index)!,
-          pageFit: widget.pageFit,
-          pageSize: widget.pageSize,
-          centerMargin: widget.centerMargin,
-          rotateWide: widget.rotateWide,
-          rotateWideInvert: widget.rotateWideInvert,
-          reversePair: widget.reversePair,
-          onPageWide: (raw, wide) =>
-              widget.onPageWide(spread.chapterId, raw, wide),
-          onNaturalSize: (raw, natural) =>
-              _recordNaturalSize(index, spread, raw, natural),
-          naturalSize: widget.pagesAtNaturalSize,
-          cropBorders: widget.cropBorders,
-        ),
-      ),
+      child: indicatorPanel == null
+          ? zoomedPage
+          : Stack(
+              fit: StackFit.expand,
+              children: [
+                zoomedPage,
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: _GuidedTopPanelIndicator(
+                      controller: zoomController,
+                      panel: indicatorPanel,
+                      settings: widget.guidedDisplaySettings,
+                    ),
+                  ),
+                ),
+              ],
+            ),
     );
   }
 
@@ -1320,6 +1626,7 @@ class _PagedReaderViewportState extends State<PagedReaderViewport>
       return;
     }
     if (natural.isEmpty || _viewportSize.isEmpty) return;
+    widget.onPageNaturalSizeResolved?.call(spread.chapterId, raw);
     final key = (chapterId: spread.chapterId, unit: spread.entry.first);
     final naturals = _naturalSizes.putIfAbsent(key, () => {});
     // A re-chunk can turn a pair into a solo page under the same key; keeping
@@ -1355,9 +1662,12 @@ class _PagedReaderViewportState extends State<PagedReaderViewport>
     }
     if (width <= 0 || height <= 0) return;
 
-    _zoomControllerFor(
-      index,
-    ).setPageMetrics(content: Size(width, height), baseScale: 1);
+    final controller = _zoomControllerFor(index);
+    controller.allowGuidedCentering = widget.guidedReading;
+    controller.setPageMetrics(content: Size(width, height), baseScale: 1);
+    if (widget.guidedReading && index == _displayIndex) {
+      _frameActiveGuidedPanel(animate: false);
+    }
   }
 
   void _republishVisibleMetrics() {
@@ -1385,6 +1695,7 @@ class _PagedReaderViewportState extends State<PagedReaderViewport>
 
 class _PositionedDisplayEntry extends StatelessWidget {
   const _PositionedDisplayEntry({
+    super.key,
     required this.axis,
     required this.offset,
     required this.child,
@@ -1424,6 +1735,122 @@ class _ZoomedDisplayEntry extends StatelessWidget {
   }
 }
 
+/// Paints the customizable Guided Mode panel indicator (border and/or outside
+/// dimming scrim) in viewport coordinates so border thickness stays crisp at
+/// any zoom factor and stays locked to the panel during zoom/pan animations.
+class _GuidedTopPanelIndicator extends StatelessWidget {
+  const _GuidedTopPanelIndicator({
+    required this.controller,
+    required this.panel,
+    required this.settings,
+  });
+
+  final _PageZoomController controller;
+  final PanelRect panel;
+  final GuidedDisplaySettings settings;
+
+  @override
+  Widget build(BuildContext context) {
+    final borderColor = settings.indicatorColor.resolve(
+      Theme.of(context).colorScheme,
+    );
+    return AnimatedBuilder(
+      animation: controller,
+      builder: (context, _) {
+        final content = controller._content;
+        if (content == null || content.isEmpty) {
+          return const SizedBox.shrink();
+        }
+        return CustomPaint(
+          painter: _GuidedTopPanelPainter(
+            content: content,
+            scale: controller.scale,
+            offset: controller.offset,
+            panel: panel,
+            settings: settings,
+            borderColor: borderColor,
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _GuidedTopPanelPainter extends CustomPainter {
+  const _GuidedTopPanelPainter({
+    required this.content,
+    required this.scale,
+    required this.offset,
+    required this.panel,
+    required this.settings,
+    required this.borderColor,
+  });
+
+  final Size content;
+  final double scale;
+  final Offset offset;
+  final PanelRect panel;
+  final GuidedDisplaySettings settings;
+  final Color borderColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final cx = size.width * 0.5;
+    final cy = size.height * 0.5;
+    final rect = Rect.fromLTRB(
+      cx + (panel.left - 0.5) * content.width * scale + offset.dx,
+      cy + (panel.top - 0.5) * content.height * scale + offset.dy,
+      cx + (panel.right - 0.5) * content.width * scale + offset.dx,
+      cy + (panel.bottom - 0.5) * content.height * scale + offset.dy,
+    );
+    if (rect.width <= 0 || rect.height <= 0) return;
+
+    final rrect = RRect.fromRectAndRadius(rect, const Radius.circular(4));
+
+    if (settings.indicatorStyle.dimsOutside) {
+      final dimPath = Path.combine(
+        PathOperation.difference,
+        Path()..addRect(Offset.zero & size),
+        Path()..addRRect(rrect),
+      );
+      canvas.drawPath(
+        dimPath,
+        Paint()
+          ..color = Colors.black.withValues(alpha: settings.dimOpacity)
+          ..style = PaintingStyle.fill,
+      );
+    }
+
+    if (settings.indicatorStyle.showsBorder) {
+      final strokeWidth = settings.borderThickness.width;
+      canvas.drawRRect(
+        rrect,
+        Paint()
+          ..color = borderColor.withValues(alpha: 0.28)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = strokeWidth + 3.0,
+      );
+      canvas.drawRRect(
+        rrect,
+        Paint()
+          ..color = borderColor.withValues(alpha: 0.95)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = strokeWidth,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_GuidedTopPanelPainter oldDelegate) =>
+      content != oldDelegate.content ||
+      scale != oldDelegate.scale ||
+      offset != oldDelegate.offset ||
+      panel != oldDelegate.panel ||
+      settings != oldDelegate.settings ||
+      borderColor != oldDelegate.borderColor;
+}
+
 class _PageZoomController extends ChangeNotifier {
   _PageZoomController({
     required this.minMultiplier,
@@ -1442,6 +1869,10 @@ class _PageZoomController extends ChangeNotifier {
 
   /// Original size rests at source-pixel 1:1, so it can pan without zooming.
   double _baseScale = 1;
+
+  /// When true, allows centering edge panels on 16:9 screens even when the
+  /// scaled page width/height does not exceed the viewport along that axis.
+  bool allowGuidedCentering = false;
 
   double _scale;
   Offset _offset = Offset.zero;
@@ -1577,9 +2008,14 @@ class _PageZoomController extends ChangeNotifier {
   /// a letterboxed page can't be dragged into its own margin.
   Offset _maxPanAt(double scale) {
     final content = _content ?? _viewport;
+    final naturalX = math.max(0.0, (content.width * scale - _viewport.width) / 2);
+    final naturalY = math.max(0.0, (content.height * scale - _viewport.height) / 2);
+    if (!allowGuidedCentering) {
+      return Offset(naturalX, naturalY);
+    }
     return Offset(
-      math.max(0, (content.width * scale - _viewport.width) / 2),
-      math.max(0, (content.height * scale - _viewport.height) / 2),
+      math.max(naturalX, content.width * scale * 0.5),
+      math.max(naturalY, content.height * scale * 0.5),
     );
   }
 

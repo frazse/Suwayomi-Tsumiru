@@ -15,12 +15,15 @@ import '../../../../../../constants/enum.dart';
 import '../../../../../../utils/extensions/custom_extensions.dart';
 import '../../../../../../utils/misc/toast/toast.dart';
 import '../../../../../../utils/motion/reduce_motion.dart';
+import '../../../../../../widgets/server_image.dart';
 import '../../../../../history/presentation/history_controller.dart';
 import '../../../../../offline/data/offline_download_providers.dart';
 import '../../../../../offline/data/offline_repository.dart';
 import '../../../../../settings/presentation/incognito/incognito_mode.dart';
 import '../../../../../settings/presentation/reader/widgets/reader_feedback_toasts_tile/reader_feedback_toasts_tile.dart';
 import '../../../../../settings/presentation/reader/widgets/reader_mouse_scroll_speed_slider/reader_mouse_scroll_speed_slider.dart';
+import '../../../../../settings/presentation/reader/widgets/reader_paged_prefs/panel_server_url_provider.dart';
+import '../../../../../settings/presentation/reader/widgets/reader_paged_prefs/reader_paged_prefs.dart';
 import '../../../../../settings/presentation/reader/widgets/reader_webtoon_prefs/reader_webtoon_prefs.dart';
 import '../../../../../tracking/domain/track_progress_gate.dart';
 import '../../../../data/manga_book/manga_book_repository.dart';
@@ -33,6 +36,13 @@ import '../../../manga_details/controller/scanlator_dedup.dart';
 import '../../controller/auto_scroll_controller.dart';
 import '../../controller/reader_controller.dart';
 import '../../controller/reader_settings_model.dart';
+import '../../guided/dual_screen_controller.dart';
+import '../../guided/guided_reading_prefs.dart';
+import '../../guided/panel_detector.dart';
+import '../../guided/panel_detector_isolate.dart';
+import '../../guided/panel_server_client.dart';
+import '../../upscaler/local_page_upscaler.dart';
+import '../../upscaler/page_upscaler_provider.dart';
 import '../../utils/download_ahead.dart';
 import '../../utils/reader_initial_page.dart';
 import '../../utils/reader_progress_queue.dart';
@@ -124,16 +134,23 @@ class MultiChapterPagedReaderMode extends HookConsumerWidget {
 
     final isHorizontal = scrollDirection == Axis.horizontal;
     final isLandscape = context.width > context.height;
-    // Explicit page layout wins; landscape spread only augments Automatic.
-    final wantDouble = settings.pageLayout.showsDoublePages(
-      horizontal: isHorizontal,
-      landscape: isLandscape,
-      trueDualPageSpread: settings.trueDualPageSpread,
-    );
-    final splitWide = settings.dualPageSplitPaged && isHorizontal;
+    final guidedReading = settings.guidedReading;
+    // In Guided Reading mode, page turns operate Left-to-Right while panel order
+    // within each page uses settings.guidedPanelDirection (default Right-to-Left).
+    final effectiveReverse = (guidedReading && isHorizontal) ? false : reverse;
+    // Guided Reading frames individual pages; disable double-page spreads on 16:9 top screens.
+    final wantDouble =
+        !guidedReading &&
+        settings.pageLayout.showsDoublePages(
+          horizontal: isHorizontal,
+          landscape: isLandscape,
+          trueDualPageSpread: settings.trueDualPageSpread,
+        );
+    final splitWide =
+        !guidedReading && settings.dualPageSplitPaged && isHorizontal;
     final splitInvert = settings.dualPageInvertPaged;
     final offsetDoublePages = settings.offsetDoublePages;
-    final reversePair = settings.invertDoublePages != reverse;
+    final reversePair = settings.invertDoublePages != effectiveReverse;
     final (pageFit, pageSize) = settings.imageScaleType.pagedFit(
       context.width,
       context.height,
@@ -300,10 +317,13 @@ class MultiChapterPagedReaderMode extends HookConsumerWidget {
           ),
         );
       }
-      // Defer invalidation outside scroll/layout notifications to avoid writes during build.
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (context.mounted) ref.invalidate(readingHistoryProvider);
-      });
+      // Only invalidate history on chapter completion while reading; reader exit
+      // invalidates readingHistoryProvider once to avoid a GetReadingHistory fetch on every page turn.
+      if (completed) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (context.mounted) ref.invalidate(readingHistoryProvider);
+        });
+      }
     }
 
     void scheduleVisibleProgress(int chapterId, int rel) {
@@ -788,8 +808,474 @@ class MultiChapterPagedReaderMode extends HookConsumerWidget {
       }
     }
 
-    final wrapperReaderMode =
-        effectiveReaderMode ?? _pagedReaderMode(scrollDirection, reverse);
+    final detectedPanels =
+        useState<Map<({int chapterId, int raw}), PanelDetectionResult>>(
+          const {},
+        );
+    final resolvedPageFiles =
+        useState<Map<({int chapterId, int raw}), String>>(const {});
+    final activePanelIndexState = useState<int>(0);
+    final activePanelTotalState = useState<int>(1);
+
+    final panelRightToLeft = settings.guidedPanelDirection.isRightToLeft;
+    final cropBorders = settings.cropBorders;
+    final dualScreenEnabled = settings.dualScreenReader;
+    final panelServerUrl = ref.watch(panelServerUrlProvider);
+    final panelDetectionGen = useRef<int>(0);
+
+    // Reset cached panel detections when panel reading direction, border crop,
+    // or remote panel server URL changes.
+    useEffect(() {
+      panelDetectionGen.value++;
+      detectedPanels.value = const {};
+      return null;
+    }, [panelRightToLeft, cropBorders, panelServerUrl]);
+
+    String? pageUrlFor(int chapterId, int raw) {
+      final lc = loadedById(chapterId);
+      if (lc == null) return null;
+      final pages = lc.pages.pages;
+      if (raw < 0 || raw >= pages.length) return null;
+      return pages[raw];
+    }
+
+    Future<void> ensurePageAnalyzed(
+      int chapterId,
+      int raw, {
+      bool isCurrentPage = false,
+    }) async {
+      if (!guidedReading && !dualScreenEnabled) return;
+      final gen = panelDetectionGen.value;
+      final key = (chapterId: chapterId, raw: raw);
+      final url = pageUrlFor(chapterId, raw);
+      if (url == null || url.isEmpty) return;
+
+      final existingBefore = detectedPanels.value[key];
+      final alreadyHasFinalPanels =
+          existingBefore != null &&
+          (panelServerUrl.isEmpty || existingBefore.fromServer);
+
+      // Resolve the local page file in parallel so we never delay querying
+      // the panel server while waiting for the client image download.
+      Future<String?> resolveFilePath() async {
+        final cachedPath = resolvedPageFiles.value[key];
+        if (cachedPath != null) return cachedPath;
+        try {
+          final path = await serverPageFilePath(ref, url);
+          if (context.mounted && path.isNotEmpty) {
+            resolvedPageFiles.value = {...resolvedPageFiles.value, key: path};
+          }
+          return path.isEmpty ? null : path;
+        } catch (_) {
+          return null;
+        }
+      }
+
+      final filePathFuture = resolveFilePath();
+      if (alreadyHasFinalPanels) {
+        await filePathFuture;
+        return;
+      }
+
+      if (panelServerUrl.isNotEmpty) {
+        final memPanels = PanelServerClient.instance.peekMemoryCache(
+          serverUrl: panelServerUrl,
+          pageUrl: url,
+          rightToLeft: panelRightToLeft,
+          cropBorders: cropBorders,
+        );
+        if (memPanels != null) {
+          final filePath = cropBorders ? await filePathFuture : null;
+          final cropRect = (cropBorders && filePath != null)
+              ? await detectCropRectFromFile(filePath)
+              : null;
+          if (!context.mounted || gen != panelDetectionGen.value) return;
+          detectedPanels.value = {
+            ...detectedPanels.value,
+            key: PanelDetectionResult(
+              panels: memPanels,
+              cropRect: cropRect,
+              fromServer: true,
+            ),
+          };
+          return;
+        }
+
+        final serverFuture = PanelServerClient.instance.fetchPanels(
+          serverUrl: panelServerUrl,
+          pageUrl: url,
+          localFilePath: resolvedPageFiles.value[key],
+          localFilePathProvider: () => filePathFuture,
+          rightToLeft: panelRightToLeft,
+          cropBorders: cropBorders,
+        );
+
+        // On the currently visible page, give the server a brief head start
+        // before running local detection so the HUD doesn't immediately flash
+        // "Local" while Magi v2 is actively running (~1.5-2.5s on CPU). If
+        // the server hasn't responded within the grace window, fall back to
+        // local panels so reading never stalls.
+        Timer? localFallbackTimer;
+        if (isCurrentPage && !detectedPanels.value.containsKey(key)) {
+          localFallbackTimer = Timer(const Duration(seconds: 4), () async {
+            if (!context.mounted || gen != panelDetectionGen.value) return;
+            if (detectedPanels.value.containsKey(key)) return;
+            final filePath = await filePathFuture;
+            if (filePath == null ||
+                !context.mounted ||
+                gen != panelDetectionGen.value) {
+              return;
+            }
+            if (detectedPanels.value.containsKey(key)) return;
+            final localResult = await detectPanelsFromFile(
+              filePath,
+              rightToLeft: panelRightToLeft,
+              cropBorders: cropBorders,
+            );
+            if (!context.mounted || gen != panelDetectionGen.value) return;
+            if (detectedPanels.value.containsKey(key)) return;
+            detectedPanels.value = {
+              ...detectedPanels.value,
+              key: localResult,
+            };
+          });
+        }
+
+        final serverPanels = await serverFuture;
+        localFallbackTimer?.cancel();
+        if (!context.mounted || gen != panelDetectionGen.value) return;
+        if (serverPanels != null && serverPanels.isNotEmpty) {
+          final existing = detectedPanels.value[key];
+          if (existing != null && existing.fromServer) return;
+          final isStillCurrent =
+              currentVisibleChapter.value.id == chapterId &&
+              currentChapterPageIndex.value == raw;
+          if (isStillCurrent &&
+              existing != null &&
+              activePanelIndexState.value > 0) {
+            // Avoid shifting panel bounds mid-page once the user has started
+            // stepping through panels on this page.
+            return;
+          }
+          final filePath = cropBorders ? await filePathFuture : null;
+          final cropRect =
+              existing?.cropRect ??
+              ((cropBorders && filePath != null)
+                  ? await detectCropRectFromFile(filePath)
+                  : null);
+          if (!context.mounted || gen != panelDetectionGen.value) return;
+          detectedPanels.value = {
+            ...detectedPanels.value,
+            key: PanelDetectionResult(
+              panels: serverPanels,
+              cropRect: cropRect,
+              fromServer: true,
+            ),
+          };
+          return;
+        }
+        // Server unavailable or timed out: fall through to local detector if
+        // we haven't already populated a local result.
+        if (detectedPanels.value.containsKey(key)) return;
+      }
+
+      final filePath = await filePathFuture;
+      if (filePath == null ||
+          !context.mounted ||
+          gen != panelDetectionGen.value) {
+        return;
+      }
+      if (detectedPanels.value.containsKey(key)) return;
+      final result = await detectPanelsFromFile(
+        filePath,
+        rightToLeft: panelRightToLeft,
+        cropBorders: cropBorders,
+      );
+      if (!context.mounted || gen != panelDetectionGen.value) return;
+      if (detectedPanels.value.containsKey(key)) return;
+      detectedPanels.value = {...detectedPanels.value, key: result};
+    }
+
+    // Trigger panel detection and local file resolution for current and adjacent pages.
+    useEffect(
+      () {
+        if (!guidedReading && !dualScreenEnabled) return null;
+        var cancelled = false;
+        final chId = currentVisibleChapter.value.id;
+        final raw = currentChapterPageIndex.value;
+
+        Future<void> run() async {
+          // Prioritize the currently visible page so it acquires the panel
+          // server before background prefetch or adjacent pages contend for
+          // the server's inference lock.
+          await ensurePageAnalyzed(chId, raw, isCurrentPage: true);
+          if (cancelled || !context.mounted) return;
+
+          if (panelServerUrl.isNotEmpty) {
+            final upcoming = <String>[];
+            for (var offset = 1; offset <= 6; offset++) {
+              final nextUrl = pageUrlFor(chId, raw + offset);
+              if (nextUrl != null && nextUrl.isNotEmpty) {
+                upcoming.add(nextUrl);
+              }
+            }
+            if (upcoming.isNotEmpty) {
+              unawaited(
+                PanelServerClient.instance.prefetchPages(
+                  serverUrl: panelServerUrl,
+                  pageUrls: upcoming,
+                  rightToLeft: panelRightToLeft,
+                  cropBorders: cropBorders,
+                ),
+              );
+            }
+          }
+
+          unawaited(ensurePageAnalyzed(chId, raw + 1));
+          if (raw > 0 && panelServerUrl.isEmpty) {
+            unawaited(ensurePageAnalyzed(chId, raw - 1));
+          }
+        }
+
+        unawaited(run());
+        return () {
+          cancelled = true;
+        };
+      },
+      [
+        guidedReading,
+        dualScreenEnabled,
+        currentVisibleChapter.value.id,
+        currentChapterPageIndex.value,
+        visibleChapterPages.pages.length,
+        panelRightToLeft,
+        cropBorders,
+        panelServerUrl,
+      ],
+    );
+
+    final upscalerMode = ref.watch(pageUpscalerModeProvider);
+
+    // Pre-upscale the next 1-2 pages in the background when AI Denoise 2x is
+    // active so page turns display the restored 2x bitmap immediately.
+    useEffect(
+      () {
+        if (!upscalerMode.isNeural || !LocalPageUpscaler.isSupported) {
+          return null;
+        }
+        var cancelled = false;
+        final chId = currentVisibleChapter.value.id;
+        final raw = currentChapterPageIndex.value;
+
+        Future<void> prefetchUpcoming() async {
+          // Yield briefly so the visible page's high-priority upscale submits first.
+          await Future<void>.delayed(const Duration(milliseconds: 120));
+          for (final offset in const [1, 2]) {
+            if (cancelled || !context.mounted) return;
+            final nextUrl = pageUrlFor(chId, raw + offset);
+            if (nextUrl == null || nextUrl.isEmpty) continue;
+            String? filePath;
+            try {
+              final resolved = await serverPageFilePath(ref, nextUrl);
+              if (resolved.isNotEmpty) filePath = resolved;
+            } catch (_) {
+              filePath = null;
+            }
+            if (cancelled || !context.mounted || filePath == null) continue;
+            final result = await LocalPageUpscaler.prefetchPage(
+              filePath,
+              cropBorders: cropBorders,
+            );
+            if (cancelled ||
+                !context.mounted ||
+                result == null ||
+                !result.hasOutput) {
+              continue;
+            }
+            unawaited(
+              precacheImage(
+                LocalPageUpscaler.buildOutputProvider(result),
+                context,
+              ).catchError((_) {}),
+            );
+          }
+        }
+
+        unawaited(prefetchUpcoming());
+        return () {
+          cancelled = true;
+        };
+      },
+      [
+        upscalerMode,
+        currentVisibleChapter.value.id,
+        currentChapterPageIndex.value,
+        visibleChapterPages.pages.length,
+        cropBorders,
+      ],
+    );
+
+    // Retry current-page analysis / bottom-display file resolution when the
+    // user or reader triggers a failed-page reload.
+    final failedPageReloads = (dualScreenEnabled || guidedReading)
+        ? ref.watch(failedReaderPageReloadsProvider)
+        : null;
+    useEffect(() {
+      if (failedPageReloads == null) return null;
+      Future<void> retryCurrentAnalysis() async {
+        final chId = currentVisibleChapter.value.id;
+        final raw = currentChapterPageIndex.value;
+        final key = (chapterId: chId, raw: raw);
+        if (resolvedPageFiles.value[key] == null ||
+            !detectedPanels.value.containsKey(key)) {
+          await ensurePageAnalyzed(chId, raw, isCurrentPage: true);
+        }
+      }
+
+      failedPageReloads.add(retryCurrentAnalysis);
+      return () => failedPageReloads.remove(retryCurrentAnalysis);
+    }, [failedPageReloads, dualScreenEnabled, guidedReading]);
+
+    // Manage secondary display lifecycle (AYN Thor bottom screen).
+    useEffect(() {
+      if (!dualScreenEnabled) {
+        unawaited(DualScreenService.instance.deactivate());
+        return null;
+      }
+      unawaited(DualScreenService.instance.activate());
+      DualScreenService.instance.enterReaderMode();
+      return () {
+        DualScreenService.instance.exitReaderMode();
+      };
+    }, [dualScreenEnabled]);
+
+    // Bind callbacks from the bottom screen Presentation to reader controls.
+    useEffect(() {
+      if (!dualScreenEnabled) return null;
+      final cb = DualScreenCallbacks(
+        onPanelTapped: (index) {
+          if (!settings.guidedReading) {
+            ref.read(guidedReadingProvider.notifier).update(true);
+          }
+          controller.jumpToPanel(index);
+        },
+        onNext: controller.next,
+        onPrevious: controller.previous,
+        onToggleGuided: () {
+          ref
+              .read(guidedReadingProvider.notifier)
+              .update(!settings.guidedReading);
+        },
+      );
+      DualScreenService.instance.attachCallbacks(cb);
+      return () => DualScreenService.instance.detachCallbacks(cb);
+    }, [dualScreenEnabled, settings.guidedReading]);
+
+    // Push current page + panel highlight state to the bottom screen.
+    final currentKey = (
+      chapterId: currentVisibleChapter.value.id,
+      raw: currentChapterPageIndex.value,
+    );
+    final currentFilePath = resolvedPageFiles.value[currentKey];
+    final currentDetection = detectedPanels.value[currentKey];
+    final colorScheme = context.theme.colorScheme;
+    final bgArgb = colorScheme.surface.toARGB32();
+    final accentArgb = colorScheme.primary.toARGB32();
+    useEffect(
+      () {
+        if (!dualScreenEnabled) return null;
+        final panels = currentDetection?.panels ?? const [PanelRect.full];
+        final panelSource = currentDetection == null
+            ? (panelServerUrl.isNotEmpty ? 'AI…' : null)
+            : currentDetection.fromServer
+            ? 'AI'
+            : currentDetection.fromLocalAi
+            ? 'Local AI'
+            : 'Local';
+        unawaited(
+          DualScreenService.instance.updateState(
+            imagePath: currentFilePath,
+            pageIndex: currentChapterPageIndex.value,
+            pageCount: visibleChapterPages.pages.length,
+            panelIndex: activePanelIndexState.value.clamp(
+              0,
+              panels.length - 1,
+            ),
+            panels: panels,
+            guidedEnabled: guidedReading,
+            panelSource: panelSource,
+            backgroundColorArgb: bgArgb,
+            accentColorArgb: accentArgb,
+            cropRect: currentDetection?.cropRect,
+          ),
+        );
+        return null;
+      },
+      [
+        dualScreenEnabled,
+        currentFilePath,
+        currentDetection,
+        activePanelIndexState.value,
+        activePanelTotalState.value,
+        currentChapterPageIndex.value,
+        visibleChapterPages.pages.length,
+        currentVisibleChapter.value.name,
+        guidedReading,
+        panelServerUrl,
+        bgArgb,
+        accentArgb,
+      ],
+    );
+
+    List<PanelRect>? panelsForPage(int chapterId, int raw) {
+      return detectedPanels.value[(chapterId: chapterId, raw: raw)]?.panels;
+    }
+
+    void onPageNaturalSizeResolved(int chapterId, int raw) {
+      if (!guidedReading && !dualScreenEnabled) return;
+      if (panelServerUrl.isNotEmpty &&
+          (chapterId != currentVisibleChapter.value.id ||
+              raw != currentChapterPageIndex.value)) {
+        // When using a remote panel server, let the current-page + sequential
+        // prefetch pipeline manage requests so preloaded PageView pages don't
+        // flood the server's inference lock.
+        return;
+      }
+      unawaited(
+        ensurePageAnalyzed(
+          chapterId,
+          raw,
+          isCurrentPage:
+              chapterId == currentVisibleChapter.value.id &&
+              raw == currentChapterPageIndex.value,
+        ),
+      );
+    }
+
+    void onGuidedPanelChanged(
+      int chapterId,
+      int raw,
+      int panelIndex,
+      int totalPanels,
+    ) {
+      if (chapterId != currentVisibleChapter.value.id ||
+          raw != currentChapterPageIndex.value) {
+        return;
+      }
+      if (activePanelIndexState.value != panelIndex ||
+          activePanelTotalState.value != totalPanels) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!context.mounted) return;
+          activePanelIndexState.value = panelIndex;
+          activePanelTotalState.value = totalPanels;
+        });
+      }
+    }
+
+    final wrapperReaderMode = guidedReading && isHorizontal
+        ? ReaderMode.singleHorizontalLTR
+        : (effectiveReaderMode ??
+              _pagedReaderMode(scrollDirection, effectiveReverse));
 
     return ReaderWrapper(
       readerScanlatorGroup: readerScanlatorGroup,
@@ -835,7 +1321,7 @@ class MultiChapterPagedReaderMode extends HookConsumerWidget {
         window: window,
         initialDisplayIndex: initialDisplayIndex,
         axis: scrollDirection,
-        reverse: reverse,
+        reverse: effectiveReverse,
         animateTransitions:
             settings.animatePageTransitions && !context.reduceMotion,
         pageFit: pageFit,
@@ -861,6 +1347,11 @@ class MultiChapterPagedReaderMode extends HookConsumerWidget {
         disableZoomIn: settings.disableZoomIn,
         disableZoomOut: settings.pagedDisableZoomOut,
         navigateToPan: settings.navigateToPan,
+        guidedReading: guidedReading,
+        guidedDisplaySettings: ref.watch(guidedDisplaySettingsProvider),
+        panelsForPage: panelsForPage,
+        onPageNaturalSizeResolved: onPageNaturalSizeResolved,
+        onGuidedPanelChanged: onGuidedPanelChanged,
       ),
     );
   }

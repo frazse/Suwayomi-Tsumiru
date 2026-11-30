@@ -79,7 +79,16 @@ ThemeData buildAppTheme({
     ),
     shadowColor: WidgetStatePropertyAll(primary.withValues(alpha: 0.6)),
     elevation: WidgetStateProperty.resolveWith(
-      (s) => s.contains(WidgetState.disabled) ? 0 : 6,
+      (s) => s.contains(WidgetState.disabled)
+          ? 0
+          : s.contains(WidgetState.focused)
+          ? 10
+          : 6,
+    ),
+    side: WidgetStateProperty.resolveWith(
+      (s) => s.contains(WidgetState.focused)
+          ? BorderSide(color: scheme.onSurface, width: 2.5)
+          : BorderSide.none,
     ),
     shape: WidgetStatePropertyAll(
       RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
@@ -91,6 +100,7 @@ ThemeData buildAppTheme({
     // Leave platform font fallback available for scripts Inter does not cover.
     fontFamily: 'Inter',
     colorScheme: scheme,
+    focusColor: primary.withValues(alpha: 0.24),
     extensions: [brandColors],
     scaffoldBackgroundColor: scheme.surface,
     appBarTheme: AppBarTheme(
@@ -102,13 +112,15 @@ ThemeData buildAppTheme({
       // Match system-bar icon brightness to the surface for contrast.
       systemOverlayStyle: SystemUiOverlayStyle(
         statusBarColor: Colors.transparent,
+        systemStatusBarContrastEnforced: false,
         statusBarIconBrightness: brightness == Brightness.dark
             ? Brightness.light
             : Brightness.dark,
         statusBarBrightness: brightness == Brightness.dark
             ? Brightness.dark
             : Brightness.light,
-        systemNavigationBarColor: scheme.surface,
+        systemNavigationBarColor: Colors.transparent,
+        systemNavigationBarContrastEnforced: false,
         systemNavigationBarIconBrightness: brightness == Brightness.dark
             ? Brightness.light
             : Brightness.dark,
@@ -222,16 +234,39 @@ ThemeData buildAppTheme({
     floatingActionButtonTheme: FloatingActionButtonThemeData(
       backgroundColor: primary,
       foregroundColor: scheme.onPrimary,
+      focusColor: scheme.onPrimary.withValues(alpha: 0.28),
       elevation: 6,
+      focusElevation: 10,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+    ),
+    iconButtonTheme: IconButtonThemeData(
+      style: ButtonStyle(
+        overlayColor: WidgetStateProperty.resolveWith(
+          (s) => s.contains(WidgetState.focused)
+              ? primary.withValues(alpha: 0.24)
+              : null,
+        ),
+        side: WidgetStateProperty.resolveWith(
+          (s) => s.contains(WidgetState.focused)
+              ? BorderSide(color: primary, width: 2)
+              : BorderSide.none,
+        ),
+      ),
     ),
     filledButtonTheme: FilledButtonThemeData(style: filledLike()),
     elevatedButtonTheme: ElevatedButtonThemeData(style: filledLike()),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: ButtonStyle(
         foregroundColor: WidgetStatePropertyAll(brightPrimary),
-        side: WidgetStatePropertyAll(
-          BorderSide(color: primary.withValues(alpha: 0.5)),
+        backgroundColor: WidgetStateProperty.resolveWith(
+          (s) => s.contains(WidgetState.focused)
+              ? primary.withValues(alpha: 0.18)
+              : null,
+        ),
+        side: WidgetStateProperty.resolveWith(
+          (s) => s.contains(WidgetState.focused)
+              ? BorderSide(color: primary, width: 2.5)
+              : BorderSide(color: primary.withValues(alpha: 0.5)),
         ),
         shape: WidgetStatePropertyAll(
           RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
@@ -244,6 +279,16 @@ ThemeData buildAppTheme({
           (states) => states.contains(WidgetState.disabled)
               ? scheme.onSurface.withValues(alpha: 0.38)
               : brightPrimary,
+        ),
+        overlayColor: WidgetStateProperty.resolveWith(
+          (s) => s.contains(WidgetState.focused)
+              ? primary.withValues(alpha: 0.20)
+              : null,
+        ),
+        side: WidgetStateProperty.resolveWith(
+          (s) => s.contains(WidgetState.focused)
+              ? BorderSide(color: primary, width: 2)
+              : BorderSide.none,
         ),
       ),
     ),

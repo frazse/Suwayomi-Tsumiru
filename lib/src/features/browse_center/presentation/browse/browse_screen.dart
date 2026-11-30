@@ -17,6 +17,8 @@ import '../../../../widgets/count_pill.dart';
 import '../../../../widgets/desktop/desktop_top_bar.dart';
 import '../../../../widgets/desktop/desktop_view_switch.dart';
 import '../../../../widgets/touch_tab_pager.dart';
+import '../../../hotkeys/presentation/gamepad_button_badge.dart';
+import '../../../hotkeys/presentation/gamepad_navigation.dart';
 import '../../../migration/controller/bulk_migration_providers.dart';
 import '../../../quick_open/presentation/unified_search/desktop_search_field.dart';
 import '../../../quick_open/presentation/unified_search/phone_search_view.dart';
@@ -65,6 +67,14 @@ class BrowseScreen extends HookConsumerWidget {
       return null;
     }, [tabController.index]);
     useListenable(tabController);
+    useGamepadScreenBinding(
+      ref,
+      onCycleSubTab: (delta) {
+        final next = (tabController.index + delta) % tabController.length;
+        tabController.animateTo(next);
+        return true;
+      },
+    );
     final phone = context.windowSizeClass == WindowSizeClass.compact;
     final persistentBox =
         phone && ref.watch(libraryPersistentSearchBarProvider).ifNull();
@@ -117,15 +127,17 @@ class BrowseScreen extends HookConsumerWidget {
               context.l10n.migrate,
             ],
           )
-        : TabBar(
-            dividerColor: Colors.transparent,
-            isScrollable: true,
-            controller: tabController,
-            tabs: [
-              Tab(text: context.l10n.sources),
-              const Tab(child: _ExtensionsTabLabel()),
-              Tab(text: context.l10n.migrate),
-            ],
+        : GamepadTabBarFrame(
+            tabBar: TabBar(
+              dividerColor: Colors.transparent,
+              isScrollable: true,
+              controller: tabController,
+              tabs: [
+                Tab(text: context.l10n.sources),
+                const Tab(child: _ExtensionsTabLabel()),
+                Tab(text: context.l10n.migrate),
+              ],
+            ),
           );
     final scaffold = Scaffold(
       appBar: topBar

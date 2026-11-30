@@ -4,8 +4,6 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-import 'dart:async';
-
 import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -21,7 +19,6 @@ import '../../../../../widgets/manga_cover/list/manga_cover_descriptive_list_til
 import '../../../../../widgets/manga_cover/list/manga_cover_list_tile.dart';
 import '../../../../../widgets/manga_cover/providers/manga_cover_providers.dart';
 import '../../../../manga_book/domain/manga/manga_model.dart';
-import '../../../../manga_book/presentation/manga_details/controller/manga_details_controller.dart';
 import '../../../../settings/presentation/appearance/widgets/grid_cover_width_slider/grid_cover_width_slider.dart';
 import '../controller/library_controller.dart';
 
@@ -106,14 +103,11 @@ class LibraryMangaSliver extends ConsumerWidget {
       final chapter = manga.user.firstUnreadChapter;
       if (chapter == null) return null;
       return () {
-        unawaited(() async {
-          // Warm chapters before opening so the reader has real data.
-          await AsyncValue.guard(
-            () => ref.read(mangaChapterListProvider(mangaId: manga.id).future),
-          );
-          if (!context.mounted) return;
-          ReaderRoute(mangaId: manga.id, chapterId: chapter.id).push(context);
-        }());
+        ReaderRoute(
+          mangaId: manga.id,
+          chapterId: chapter.id,
+          showReaderLayoutAnimation: true,
+        ).push(context);
       };
     }
 

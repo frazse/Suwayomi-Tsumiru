@@ -21,6 +21,8 @@ import '../../../../widgets/compact_switch.dart';
 import '../../../../widgets/desktop/desktop_page_frame.dart';
 import '../../../../widgets/desktop/desktop_top_bar.dart';
 import '../../../../widgets/shell/detail_navigation_shell_screen.dart';
+import '../../../manga_book/presentation/reader/guided/guided_display_settings_controls.dart';
+import '../../../manga_book/presentation/reader/upscaler/page_upscaler_provider.dart';
 import '../../search/settings_search_registry.dart';
 import '../../widgets/settings_group_card/settings_group_card.dart';
 import 'widgets/long_strip_width_limit_slider/long_strip_width_limit_slider.dart';
@@ -36,6 +38,7 @@ import 'widgets/reader_mode_tile/reader_mode_tile.dart';
 import 'widgets/reader_mouse_scroll_speed_slider/reader_mouse_scroll_speed_slider.dart';
 import 'widgets/reader_navigation_layout_tile/reader_navigation_layout_tile.dart';
 import 'widgets/reader_padding_slider/reader_padding_slider.dart';
+import 'widgets/reader_paged_prefs/panel_server_url_tile.dart';
 import 'widgets/reader_paged_prefs/reader_paged_prefs.dart';
 import 'widgets/reader_pinch_to_zoom/reader_pinch_to_zoom.dart';
 import 'widgets/reader_swipe_toggle_tile/reader_swipe_chapter_toggle_tile.dart';
@@ -59,6 +62,7 @@ class ReaderSettingsScreen extends ConsumerWidget {
     final splitPaged = ref.watch(dualPageSplitPagedProvider).ifNull(false);
     final rotateWide = ref.watch(rotateWidePagesProvider).ifNull(false);
     final disableZoomIn = ref.watch(disableZoomInProvider).ifNull(false);
+    final guidedReading = ref.watch(guidedReadingProvider).ifNull(false);
     final showVolumeKeys = !kIsWeb && isAndroidRuntime;
     final showNavigation = showVolumeKeys || isKeyboardRuntime;
 
@@ -160,6 +164,18 @@ class ReaderSettingsScreen extends ConsumerWidget {
                         onSelected: setEnum(
                           readerBackgroundColorKeyProvider.notifier,
                         ),
+                      ),
+                    ),
+                    SettingsHighlightTarget(
+                      id: 'pageUpscalerMode',
+                      child: _EnumChips<PageUpscalerMode>(
+                        label: 'Page upscaler',
+                        values: PageUpscalerMode.availableValues,
+                        selected: ref.watch(pageUpscalerModeProvider),
+                        labelOf: (v) => v.label,
+                        onSelected: (v) => ref
+                            .read(pageUpscalerModeProvider.notifier)
+                            .update(v),
                       ),
                     ),
                     SettingsHighlightTarget(
@@ -391,6 +407,55 @@ class ReaderSettingsScreen extends ConsumerWidget {
                             .read(animatePageTransitionsProvider.notifier)
                             .update,
                       ),
+                    ),
+                    SettingsHighlightTarget(
+                      id: 'guidedReading',
+                      child: _BoolTile(
+                        title: context.l10n.guidedReading,
+                        subtitle: context.l10n.guidedReadingSubtitle,
+                        value: guidedReading,
+                        onChanged: ref
+                            .read(guidedReadingProvider.notifier)
+                            .update,
+                      ),
+                    ),
+                    if (guidedReading) ...[
+                      SettingsHighlightTarget(
+                        id: 'guidedPanelDirection',
+                        child: _EnumChips<GuidedPanelDirection>(
+                          label: context.l10n.guidedPanelDirection,
+                          values: GuidedPanelDirection.values,
+                          selected:
+                              enumOf(guidedPanelDirectionKeyProvider) ??
+                              GuidedPanelDirection.rightToLeft,
+                          labelOf: (v) => v.toLocale(context),
+                          onSelected: setEnum(
+                            guidedPanelDirectionKeyProvider.notifier,
+                          ),
+                        ),
+                      ),
+                      const SettingsHighlightTarget(
+                        id: 'guidedDisplayCustomization',
+                        child: GuidedDisplaySettingsControls(),
+                      ),
+                    ],
+                    if (!kIsWeb && isAndroidRuntime)
+                      SettingsHighlightTarget(
+                        id: 'dualScreenReader',
+                        child: _BoolTile(
+                          title: context.l10n.dualScreenReader,
+                          subtitle: context.l10n.dualScreenReaderSubtitle,
+                          value: ref
+                              .watch(dualScreenReaderProvider)
+                              .ifNull(true),
+                          onChanged: ref
+                              .read(dualScreenReaderProvider.notifier)
+                              .update,
+                        ),
+                      ),
+                    const SettingsHighlightTarget(
+                      id: 'panelServerUrl',
+                      child: PanelServerUrlTile(),
                     ),
                   ],
                 ),
@@ -734,10 +799,12 @@ class _BoolTile extends StatelessWidget {
     required this.title,
     required this.value,
     required this.onChanged,
+    this.subtitle,
     this.indent = false,
   });
 
   final String title;
+  final String? subtitle;
   final bool value;
   final ValueChanged<bool> onChanged;
   final bool indent;
@@ -750,6 +817,7 @@ class _BoolTile extends StatelessWidget {
           ? const EdgeInsetsDirectional.only(start: 32, end: 16)
           : null,
       title: Text(title),
+      subtitle: subtitle != null ? Text(subtitle!) : null,
       value: value,
       onChanged: onChanged,
     );

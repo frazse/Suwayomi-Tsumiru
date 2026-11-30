@@ -44,7 +44,18 @@ class _FakeChapterList extends MangaChapterList {
   Future<List<ChapterDto>?> build({required int mangaId}) async => chapters;
 }
 
-Future<ProviderContainer> _container(List<ChapterDto> chapters) async {
+class _FakePreferredScanlators extends MangaPreferredScanlators {
+  _FakePreferredScanlators(this.groups);
+  final List<String> groups;
+
+  @override
+  List<String> build({required int mangaId}) => groups;
+}
+
+Future<ProviderContainer> _container(
+  List<ChapterDto> chapters, {
+  List<String> preferred = const [],
+}) async {
   SharedPreferences.setMockInitialValues({});
   final prefs = await SharedPreferences.getInstance();
   final c = ProviderContainer(
@@ -53,6 +64,9 @@ Future<ProviderContainer> _container(List<ChapterDto> chapters) async {
       mangaChapterListProvider(
         mangaId: 1,
       ).overrideWith(() => _FakeChapterList(chapters)),
+      mangaPreferredScanlatorsProvider(
+        mangaId: 1,
+      ).overrideWith(() => _FakePreferredScanlators(preferred)),
     ],
   );
   addTearDown(c.dispose);
@@ -77,4 +91,56 @@ void main() {
     expect(pair!.first, isNull);
     expect(pair.second, isNull);
   });
+
+  test(
+    'reader next/prev honours preferred groups without repeating chapters and falls back smoothly',
+    () async {
+      // Interleaved groups with different chapter titles.
+      // Ch 1: Pref (1) & Other (2)
+      // Ch 2: Other only (3) -> fallback
+      // Ch 3: Pref (4) & Other (5)
+      final multiGroup = [
+        _chapter(id: 1, name: 'Ch. 1 - Start', number: 1, sourceOrder: 1, scanlator: 'Pref'),
+        _chapter(id: 2, name: 'Chapter 1', number: 1, sourceOrder: 2, scanlator: 'Other'),
+        _chapter(id: 3, name: 'Chapter 2', number: 2, sourceOrder: 3, scanlator: 'Other'),
+        _chapter(id: 4, name: 'Ch. 3 - Climax', number: 3, sourceOrder: 4, scanlator: 'Pref'),
+        _chapter(id: 5, name: 'Chapter 3', number: 3, sourceOrder: 5, scanlator: 'Other'),
+      ];
+      final c = await _container(multiGroup, preferred: const ['Pref']);
+
+      // From Ch 1 (Pref), next must be Ch 2 (Other fallback), NOT Ch 1 (Other).
+      final fromCh1 = c.read(
+        getNextAndPreviousChaptersProvider(
+          mangaId: 1,
+          chapterId: 1,
+          readerScanlatorGroup: 'Pref',
+        ),
+      );
+      expect(fromCh1?.first?.id, 3);
+      expect(fromCh1?.second, isNull);
+
+      // From Ch 2 (Other fallback), next must return to Ch 3 (Pref), even if
+      // the session opened on 'Other'.
+      final fromCh2 = c.read(
+        getNextAndPreviousChaptersProvider(
+          mangaId: 1,
+          chapterId: 3,
+          readerScanlatorGroup: 'Other',
+        ),
+      );
+      expect(fromCh2?.first?.id, 4);
+      expect(fromCh2?.second?.id, 1);
+
+      // From Ch 3 (Pref), there is no Ch 3 (Other) duplicate after it.
+      final fromCh3 = c.read(
+        getNextAndPreviousChaptersProvider(
+          mangaId: 1,
+          chapterId: 4,
+          readerScanlatorGroup: 'Pref',
+        ),
+      );
+      expect(fromCh3?.first, isNull);
+      expect(fromCh3?.second?.id, 3);
+    },
+  );
 }

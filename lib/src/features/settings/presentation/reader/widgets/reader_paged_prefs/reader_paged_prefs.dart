@@ -137,3 +137,27 @@ class SplitTallImages extends _$SplitTallImages
   @override
   bool? build() => initialize(DBKeys.splitTallImages);
 }
+
+@riverpod
+class GuidedReading extends _$GuidedReading
+    with SharedPreferenceClientMixin<bool> {
+  @override
+  bool? build() => initialize(DBKeys.guidedReading);
+}
+
+@riverpod
+class GuidedPanelDirectionKey extends _$GuidedPanelDirectionKey
+    with SharedPreferenceEnumClientMixin<GuidedPanelDirection> {
+  @override
+  GuidedPanelDirection? build() => initialize(
+    DBKeys.guidedPanelDirection,
+    enumList: GuidedPanelDirection.values,
+  );
+}
+
+@riverpod
+class DualScreenReader extends _$DualScreenReader
+    with SharedPreferenceClientMixin<bool> {
+  @override
+  bool? build() => initialize(DBKeys.dualScreenReader);
+}

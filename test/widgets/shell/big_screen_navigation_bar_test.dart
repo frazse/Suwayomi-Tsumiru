@@ -10,7 +10,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:tsumiru/src/constants/db_keys.dart';
 import 'package:tsumiru/src/features/browse_center/presentation/extension/controller/extension_update_badge.dart';
+import 'package:tsumiru/src/features/hotkeys/presentation/gamepad_button_badge.dart';
 import 'package:tsumiru/src/features/offline/data/offline_nav_status.dart';
 import 'package:tsumiru/src/global_providers/global_providers.dart';
 import 'package:tsumiru/src/l10n/generated/app_localizations.dart';
@@ -205,5 +207,52 @@ void main() {
       ),
     );
     handle.dispose();
+  });
+
+  testWidgets('landscape phone rail keeps L2 and R2 badges inside viewport', (
+    tester,
+  ) async {
+    const viewport = Size(800, 360);
+    tester.view.physicalSize = viewport;
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.viewPadding = const FakeViewPadding(bottom: 24);
+    tester.view.padding = const FakeViewPadding(bottom: 24);
+    addTearDown(tester.view.reset);
+
+    SharedPreferences.setMockInitialValues({
+      DBKeys.gamepadButtonPrompts.name: GamepadPromptMode.alwaysOn.name,
+    });
+    final prefs = await SharedPreferences.getInstance();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          sharedPreferencesProvider.overrideWithValue(prefs),
+          downloadsPausedBadgeProvider.overrideWith((ref) => false),
+          extensionUpdateBadgeCountProvider.overrideWith((ref) async => 0),
+        ],
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: Row(
+              children: [
+                BigScreenNavigationBar(
+                  selectedIndex: 0,
+                  onDestinationSelected: (_) {},
+                ),
+                const Expanded(child: SizedBox.expand()),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final l2Rect = tester.getRect(find.text('L2'));
+    final r2Rect = tester.getRect(find.text('R2'));
+    expect(l2Rect.top, greaterThanOrEqualTo(0));
+    expect(r2Rect.bottom, lessThanOrEqualTo(viewport.height - 24));
   });
 }

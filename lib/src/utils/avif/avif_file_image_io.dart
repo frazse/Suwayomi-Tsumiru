@@ -10,6 +10,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
 
+import '../../widgets/cover_cache/cover_cache_manager_io.dart';
 import 'avif_codec.dart';
 import 'avif_file_io.dart';
 
@@ -47,6 +48,13 @@ class AvifAwareFileImage extends ImageProvider<AvifAwareFileImage> {
   }
 
   Future<ui.ImmutableBuffer> _buffer() async {
+    if (Platform.isAndroid && await isAvifFile(file)) {
+      final ok = await transcodeAvifFileIfNeeded(file);
+      if (!ok) {
+        throw StateError('Failed to transcode AVIF image: ${file.path}');
+      }
+      return ui.ImmutableBuffer.fromFilePath(file.path);
+    }
     if (avifNormalizationSupported && await isAvifFile(file)) {
       final bytes = await normalizeAvifBytes(await file.readAsBytes());
       return ui.ImmutableBuffer.fromUint8List(bytes);

@@ -24,19 +24,27 @@ part 'offline_cover_warmer.g.dart';
 // Keep alive: background warming outlives the auto-disposed library providers that trigger it.
 @Riverpod(keepAlive: true)
 class OfflineCoverWarmer extends _$OfflineCoverWarmer {
-  static const _concurrency = 4;
+  static const _concurrency = 1;
 
   final _inFlight = <String>{};
+  int _warmGen = 0;
 
   @override
   void build() {}
 
   Future<void> warmLibraryCovers(List<MangaDto> mangas) async {
     if (kIsWeb) return;
+    final gen = ++_warmGen;
     final auth = ref.read(authCredentialsStoreProvider.notifier);
     final epoch = auth.sessionEpoch;
     bool current() =>
-        ref.mounted && !auth.sessionChanging && auth.sessionEpoch == epoch;
+        ref.mounted &&
+        gen == _warmGen &&
+        !auth.sessionChanging &&
+        auth.sessionEpoch == epoch;
+    // Let visible library tiles load & decode first so background warming
+    // never contends with foreground covers or media codecs on startup.
+    await Future<void>.delayed(const Duration(seconds: 3));
     if (!current()) return;
     final baseUrl = ref.read(serverUrlProvider);
     final port = ref.read(serverPortProvider);
@@ -122,6 +130,8 @@ class OfflineCoverWarmer extends _$OfflineCoverWarmer {
           key: cacheKey,
           authHeaders: headers,
         );
+        // Pace background downloads/transcodes so foreground scrolling stays smooth.
+        await Future<void>.delayed(const Duration(milliseconds: 25));
       } catch (_) {
       } finally {
         _inFlight.remove(cacheKey);

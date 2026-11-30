@@ -58,6 +58,7 @@ class ReaderChrome extends HookConsumerWidget {
     required this.onChanged,
     required this.onOpenSettings,
     required this.onOpenReaderMode,
+    this.chromeFocusScope,
   });
 
   final MangaDto manga;
@@ -65,6 +66,7 @@ class ReaderChrome extends HookConsumerWidget {
   final ChapterPagesDto chapterPages;
   final String readerScanlatorGroup;
   final int currentIndex;
+  final FocusScopeNode? chromeFocusScope;
 
   /// For infinity-scroll mode; null means use [chapterPages.chapter.pageCount].
   final int? totalPageCount;
@@ -193,7 +195,7 @@ class ReaderChrome extends HookConsumerWidget {
     return ValueListenableBuilder<bool>(
       valueListenable: visibility,
       builder: (context, visible, _) {
-        return Stack(
+        final stack = Stack(
           children: [
             // Tint only the page: filters stay below flash and chrome bars.
             const Positioned.fill(child: ReaderColorOverlays()),
@@ -228,8 +230,10 @@ class ReaderChrome extends HookConsumerWidget {
               top: 0,
               left: 0,
               right: 0,
-              child: IgnorePointer(
-                ignoring: controller.isDismissed,
+              child: ExcludeFocus(
+                excluding: !visible,
+                child: IgnorePointer(
+                  ignoring: controller.isDismissed,
                 child: FadeTransition(
                   opacity: fade,
                   child: SlideTransition(
@@ -270,6 +274,7 @@ class ReaderChrome extends HookConsumerWidget {
                     ),
                   ),
                 ),
+                ),
               ),
             ),
 
@@ -282,21 +287,24 @@ class ReaderChrome extends HookConsumerWidget {
                 bottom: extents.bottomInset + 8,
                 width: 56,
                 // Re-evaluate hit testing on the final fade tick so hidden controls cannot intercept taps.
-                child: AnimatedBuilder(
-                  animation: controller,
-                  builder: (context, child) => IgnorePointer(
-                    ignoring: controller.isDismissed,
-                    child: child,
-                  ),
-                  child: FadeTransition(
-                    opacity: fade,
-                    child: ReaderSideSeekBar(
-                      currentIndex: currentIndex,
-                      pageCount:
-                          totalPageCount ?? chapterPages.chapter.pageCount,
-                      onChanged: onChanged,
-                      onPreviousChapter: onPreviousChapter,
-                      onNextChapter: onNextChapter,
+                child: ExcludeFocus(
+                  excluding: !visible,
+                  child: AnimatedBuilder(
+                    animation: controller,
+                    builder: (context, child) => IgnorePointer(
+                      ignoring: controller.isDismissed,
+                      child: child,
+                    ),
+                    child: FadeTransition(
+                      opacity: fade,
+                      child: ReaderSideSeekBar(
+                        currentIndex: currentIndex,
+                        pageCount:
+                            totalPageCount ?? chapterPages.chapter.pageCount,
+                        onChanged: onChanged,
+                        onPreviousChapter: onPreviousChapter,
+                        onNextChapter: onNextChapter,
+                      ),
                     ),
                   ),
                 ),
@@ -306,30 +314,33 @@ class ReaderChrome extends HookConsumerWidget {
               bottom: 0,
               left: 0,
               right: 0,
-              child: IgnorePointer(
-                ignoring: controller.isDismissed,
-                child: FadeTransition(
-                  opacity: fade,
-                  child: SlideTransition(
-                    position: Tween<Offset>(
-                      begin: const Offset(0, 1),
-                      end: Offset.zero,
-                    ).animate(slide),
-                    child: ReaderBottomControls(
-                      readerScanlatorGroup: readerScanlatorGroup,
-                      chapter: chapter,
-                      chapterPages: chapterPages,
-                      currentIndex: currentIndex,
-                      totalPageCount: totalPageCount,
-                      useBottomSeekBar: useBottomSeekBar,
-                      scrollDirection: scrollDirection,
-                      onPreviousChapter: onPreviousChapter,
-                      onNextChapter: onNextChapter,
-                      resolvedReaderMode: resolvedReaderMode,
-                      reverseSeekBar: reverseSeekBar,
-                      onChanged: onChanged,
-                      onOpenSettings: onOpenSettings,
-                      onOpenReaderMode: onOpenReaderMode,
+              child: ExcludeFocus(
+                excluding: !visible,
+                child: IgnorePointer(
+                  ignoring: controller.isDismissed,
+                  child: FadeTransition(
+                    opacity: fade,
+                    child: SlideTransition(
+                      position: Tween<Offset>(
+                        begin: const Offset(0, 1),
+                        end: Offset.zero,
+                      ).animate(slide),
+                      child: ReaderBottomControls(
+                        readerScanlatorGroup: readerScanlatorGroup,
+                        chapter: chapter,
+                        chapterPages: chapterPages,
+                        currentIndex: currentIndex,
+                        totalPageCount: totalPageCount,
+                        useBottomSeekBar: useBottomSeekBar,
+                        scrollDirection: scrollDirection,
+                        onPreviousChapter: onPreviousChapter,
+                        onNextChapter: onNextChapter,
+                        resolvedReaderMode: resolvedReaderMode,
+                        reverseSeekBar: reverseSeekBar,
+                        onChanged: onChanged,
+                        onOpenSettings: onOpenSettings,
+                        onOpenReaderMode: onOpenReaderMode,
+                      ),
                     ),
                   ),
                 ),
@@ -337,6 +348,9 @@ class ReaderChrome extends HookConsumerWidget {
             ),
           ],
         );
+        return chromeFocusScope != null
+            ? FocusScope(node: chromeFocusScope, child: stack)
+            : stack;
       },
     );
   }

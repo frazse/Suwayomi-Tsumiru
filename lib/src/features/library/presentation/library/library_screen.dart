@@ -25,8 +25,12 @@ import '../../../../widgets/emoticons.dart';
 import '../../../../widgets/search_field.dart';
 import '../../../../widgets/shell/update_banner_state.dart';
 import '../../../../widgets/touch_tab_pager.dart';
+import '../../../hotkeys/presentation/gamepad_button_badge.dart';
+import '../../../hotkeys/presentation/gamepad_navigation.dart';
 import '../../../manga_book/data/updates/updates_repository.dart';
+import '../../../manga_book/domain/manga/manga_model.dart';
 import '../../../manga_book/presentation/manga_details/widgets/chapter_context_menu.dart';
+import '../../../manga_book/presentation/reader/guided/dual_screen_controller.dart';
 import '../../../manga_book/widgets/update_status_popup_menu.dart';
 import '../../../offline/data/server_reachability.dart';
 import '../../../offline/presentation/offline_server_mismatch_banner.dart';
@@ -68,6 +72,7 @@ Widget _libraryBody(
     const OfflineServerMismatchBanner(),
     ?header,
     Expanded(child: body),
+    const _LibraryGamepadHintStrip(),
   ],
 );
 
@@ -84,8 +89,11 @@ bool _useTabs(LibraryGroupStyle style, bool showAllCategories) =>
     style == LibraryGroupStyle.tabs || !showAllCategories;
 
 Widget _organizerButton() => Builder(
-  builder: (context) => LibraryOrganizerButton(
-    onPressed: () => _openLibraryOrganizer(context),
+  builder: (context) => GamepadIconPrompt(
+    button: GamepadButton.y,
+    child: LibraryOrganizerButton(
+      onPressed: () => _openLibraryOrganizer(context),
+    ),
   ),
 );
 
@@ -438,9 +446,14 @@ class _DefaultLibraryToggledSearch extends HookConsumerWidget {
                                   origin: PhoneSearchOrigin.library,
                                 ),
                               ] else
-                                IconButton(
-                                  onPressed: () => searchToggled.value = true,
-                                  icon: const Icon(FluentIcons.search_24_regular),
+                                GamepadIconPrompt(
+                                  button: GamepadButton.x,
+                                  child: IconButton(
+                                    onPressed: () => searchToggled.value = true,
+                                    icon: const Icon(
+                                      FluentIcons.search_24_regular,
+                                    ),
+                                  ),
                                 ),
                               _organizerButton(),
                               SyncYomiSyncButton(
@@ -509,12 +522,14 @@ class _DefaultLibraryToggledSearch extends HookConsumerWidget {
                             tabStrip: tabStrip,
                           )
                         : showTabBar && data.length.isGreaterThan(1)
-                        ? TabBar(
-                            isScrollable: true,
-                            tabs: data
-                                .map((e) => _CategoryTab(category: e))
-                                .toList(),
-                            dividerColor: Colors.transparent,
+                        ? GamepadTabBarFrame(
+                            tabBar: TabBar(
+                              isScrollable: true,
+                              tabs: data
+                                  .map((e) => _CategoryTab(category: e))
+                                  .toList(),
+                              dividerColor: Colors.transparent,
+                            ),
                           )
                         : null,
                 _groupedBody(
@@ -541,10 +556,13 @@ class _DefaultLibraryToggledSearch extends HookConsumerWidget {
                     ),
                   ),
                 );
-                  return _TabSelectionScope(
-                    categories: data,
-                    selected: selectedId,
-                    child: _libraryPageLayout(tabStrip, slot),
+                  return _LibraryGamepadScope(
+                    useTabs: useTabs,
+                    child: _TabSelectionScope(
+                      categories: data,
+                      selected: selectedId,
+                      child: _libraryPageLayout(tabStrip, slot),
+                    ),
                   );
               },
             ),
@@ -762,12 +780,14 @@ class _DefaultLibraryStickySearch extends HookConsumerWidget {
                   child: _libraryBody(
                     ref,
                     header: !desktop && !topBar && showTabs
-                        ? TabBar(
-                            isScrollable: true,
-                            tabs: data
-                                .map((e) => _CategoryTab(category: e))
-                                .toList(),
-                            dividerColor: Colors.transparent,
+                        ? GamepadTabBarFrame(
+                            tabBar: TabBar(
+                              isScrollable: true,
+                              tabs: data
+                                  .map((e) => _CategoryTab(category: e))
+                                  .toList(),
+                              dividerColor: Colors.transparent,
+                            ),
                           )
                         : null,
                     _groupedBody(
@@ -797,10 +817,13 @@ class _DefaultLibraryStickySearch extends HookConsumerWidget {
               ),
             ),
           );
-                return _TabSelectionScope(
-                  categories: data,
-                  selected: selectedId,
-                  child: _libraryPageLayout(tabStrip, slot),
+                return _LibraryGamepadScope(
+                  useTabs: useTabs,
+                  child: _TabSelectionScope(
+                    categories: data,
+                    selected: selectedId,
+                    child: _libraryPageLayout(tabStrip, slot),
+                  ),
                 );
         },
       ),
@@ -1024,15 +1047,17 @@ class _GroupedLibraryToggledSearch extends HookConsumerWidget {
                             tabStrip: tabStrip,
                           )
                         : showTabBar && tabs.length > 1
-                        ? TabBar(
-                            isScrollable: true,
-                            tabs: tabs
-                                .map(
-                                  (t) =>
-                                      _GroupTab(tab: t, showCount: showCounts),
-                                )
-                                .toList(),
-                            dividerColor: Colors.transparent,
+                        ? GamepadTabBarFrame(
+                            tabBar: TabBar(
+                              isScrollable: true,
+                              tabs: tabs
+                                  .map(
+                                    (t) =>
+                                        _GroupTab(tab: t, showCount: showCounts),
+                                  )
+                                  .toList(),
+                              dividerColor: Colors.transparent,
+                            ),
                           )
                         : null,
               _groupedBody(
@@ -1058,7 +1083,10 @@ class _GroupedLibraryToggledSearch extends HookConsumerWidget {
               ),
             ),
           );
-                return _libraryPageLayout(tabStrip, slot);
+                return _LibraryGamepadScope(
+                  useTabs: useTabs,
+                  child: _libraryPageLayout(tabStrip, slot),
+                );
         },
       ),
     ),
@@ -1268,15 +1296,17 @@ class _GroupedLibraryStickySearch extends HookConsumerWidget {
                     grouped: true,
                     header:
                         !desktop && !topBar && showTabBar && tabs.length > 1
-                        ? TabBar(
-                            isScrollable: true,
-                            tabs: tabs
-                                .map(
-                                  (t) =>
-                                      _GroupTab(tab: t, showCount: showCounts),
-                                )
-                                .toList(),
-                            dividerColor: Colors.transparent,
+                        ? GamepadTabBarFrame(
+                            tabBar: TabBar(
+                              isScrollable: true,
+                              tabs: tabs
+                                  .map(
+                                    (t) =>
+                                        _GroupTab(tab: t, showCount: showCounts),
+                                  )
+                                  .toList(),
+                              dividerColor: Colors.transparent,
+                            ),
                           )
                         : null,
                     _groupedBody(
@@ -1305,7 +1335,10 @@ class _GroupedLibraryStickySearch extends HookConsumerWidget {
               ),
             ),
           );
-                return _libraryPageLayout(tabStrip, slot);
+                return _LibraryGamepadScope(
+                  useTabs: useTabs,
+                  child: _libraryPageLayout(tabStrip, slot),
+                );
         },
       ),
     ),
@@ -1331,6 +1364,162 @@ class _GroupedLibraryStickySearch extends HookConsumerWidget {
   }
 }
 
+
+/// Registers L1/R1 (category/group tabs), Y (Filter & Sort organizer), and
+/// Select (Quick-Resume highlighted manga) inside the Library's
+/// [DefaultTabController] + [Scaffold] subtree.
+class _LibraryGamepadScope extends HookConsumerWidget {
+  const _LibraryGamepadScope({required this.useTabs, required this.child});
+
+  final bool useTabs;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tabController = DefaultTabController.maybeOf(context);
+    useGamepadScreenBinding(
+      ref,
+      onCycleSubTab: useTabs && tabController != null && tabController.length > 1
+          ? (delta) {
+              final next = (tabController.index + delta) % tabController.length;
+              tabController.animateTo(next);
+              return true;
+            }
+          : null,
+      onSecondaryAction: () => _openLibraryOrganizer(context),
+      onSelectAction: () {
+        final target = DualScreenService.instance.focusedManga.value;
+        if (target == null) return false;
+        final latest =
+            ref
+                .read(libraryMangaListProvider)
+                .value
+                ?.where((m) => m.id == target.id)
+                .firstOrNull ??
+            target;
+        final resumeChapterId = resolveQuickResumeChapterId(latest);
+        if (resumeChapterId != null) {
+          unawaited(
+            ReaderRoute(
+              mangaId: latest.id,
+              chapterId: resumeChapterId,
+              showReaderLayoutAnimation: true,
+            ).push(context),
+          );
+        } else {
+          unawaited(MangaRoute(mangaId: latest.id).push(context));
+        }
+        return true;
+      },
+    );
+    return child;
+  }
+}
+
+/// Compact non-focusable bottom controller legend shown in the Library when
+/// gamepad button prompts are visible.
+class _LibraryGamepadHintStrip extends HookConsumerWidget {
+  const _LibraryGamepadHintStrip();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final showPrompts = ref.watch(gamepadPromptsVisibleProvider);
+    if (!showPrompts) return const SizedBox.shrink();
+
+    final focused = useValueListenable(DualScreenService.instance.focusedManga);
+    final cs = Theme.of(context).colorScheme;
+    final labelStyle = Theme.of(context).textTheme.labelSmall?.copyWith(
+      color: cs.onSurfaceVariant,
+      fontWeight: FontWeight.w500,
+    );
+
+    final String selectLabel;
+    final bool selectHighlighted;
+    if (focused != null) {
+      final hasResume = resolveQuickResumeChapterId(focused) != null;
+      selectLabel = hasResume
+          ? (focused.hasStartedReading ? 'Resume' : 'Start')
+          : 'Details';
+      selectHighlighted = true;
+    } else {
+      selectLabel = 'Nav';
+      selectHighlighted = false;
+    }
+
+    Widget hint(
+      List<GamepadButton> buttons,
+      String text, {
+      bool accent = false,
+    }) {
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (var i = 0; i < buttons.length; i++) ...[
+            if (i > 0) const SizedBox(width: 2),
+            GamepadButtonBadge(
+              buttons[i],
+              compact: true,
+              forceVisible: true,
+            ),
+          ],
+          const SizedBox(width: 5),
+          Text(
+            text,
+            maxLines: 1,
+            softWrap: false,
+            style: accent
+                ? labelStyle?.copyWith(
+                    color: cs.primary,
+                    fontWeight: FontWeight.w700,
+                  )
+                : labelStyle,
+          ),
+        ],
+      );
+    }
+
+    return ExcludeFocus(
+      child: IgnorePointer(
+        child: Container(
+          width: double.infinity,
+          decoration: BoxDecoration(
+            color: cs.surfaceContainerLow,
+            border: Border(
+              top: BorderSide(
+                color: cs.outlineVariant.withValues(alpha: 0.45),
+                width: 1,
+              ),
+            ),
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                hint(const [GamepadButton.a], 'Open'),
+                const SizedBox(width: 14),
+                hint(
+                  const [GamepadButton.select],
+                  selectLabel,
+                  accent: selectHighlighted,
+                ),
+                const SizedBox(width: 14),
+                hint(const [GamepadButton.x], 'Search'),
+                const SizedBox(width: 14),
+                hint(const [GamepadButton.y], 'Filter'),
+                const SizedBox(width: 14),
+                hint(const [GamepadButton.l1, GamepadButton.r1], 'Category'),
+                const SizedBox(width: 14),
+                hint(const [GamepadButton.l2, GamepadButton.r2], 'Tabs'),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 /// Counts use the filtered list, including offline data, rather than server totalCount.
 class _CategoryTab extends ConsumerWidget {

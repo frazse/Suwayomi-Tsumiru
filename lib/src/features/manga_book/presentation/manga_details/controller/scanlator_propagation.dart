@@ -6,8 +6,7 @@
 
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
-import '../../../data/manga_book/manga_book_repository.dart';
-import '../../../domain/chapter_batch/chapter_batch_model.dart';
+import '../../updates/controller/scanlator_auto_read_controller.dart';
 import 'manga_details_controller.dart';
 import 'scanlator_dedup.dart';
 
@@ -24,23 +23,16 @@ List<int> expandIdsAcrossScanlators(
   );
 }
 
-/// One-time catch-up when a preference is set. Only confident release groups
-/// inherit existing read state; uncertain same-number rows remain separate.
+/// Reconciles alternate scanlator releases (including split parts) against
+/// existing reads, logging results to the Auto-read tab and respecting undone
+/// exclusions.
 Future<void> reconcileReadAcrossScanlators(
   Ref ref, {
   required int mangaId,
 }) async {
   final all = ref.read(mangaChapterListProvider(mangaId: mangaId)).value;
   if (all == null) return;
-  final ids = reconcileIdsForReadNumbers(all);
-  if (ids.isEmpty) return;
   await ref
-      .read(mangaBookRepositoryProvider)
-      .modifyBulkChapters(
-        ChapterBatch(
-          ids: ids,
-          patch: ChapterChange(isRead: true, lastPageRead: 0),
-        ),
-      );
-  ref.invalidate(mangaChapterListProvider(mangaId: mangaId));
+      .read(scanlatorAutoReadProvider.notifier)
+      .reconcileChaptersForManga(mangaId: mangaId, chapters: all);
 }

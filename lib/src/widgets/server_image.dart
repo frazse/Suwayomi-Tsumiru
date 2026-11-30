@@ -224,7 +224,12 @@ class ServerImage extends HookConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final key = useState(UniqueKey());
     final failed = useRef(false);
+    useEffect(() {
+      failed.value = false;
+      return null;
+    }, [imageUrl, localFilePath]);
     final reload = useRef<Future<void> Function()?>(null);
+    final activeImageProvider = useRef<ImageProvider?>(null);
     final reloads =
         showReloadButton &&
             imageUrl.isNotEmpty &&
@@ -251,26 +256,51 @@ class ServerImage extends HookConsumerWidget {
     );
 
     // CroppedImageProvider applies its own decode cap; wrapping it in ResizeImage has no effect.
-    Widget renderCrop(ImageProvider provider) {
+    Widget renderCrop(
+      CroppedImageProvider provider, {
+      required String progressUrl,
+      Widget? defaultLoading,
+      required Widget Function(
+        BuildContext ctx,
+        Object error,
+        StackTrace? stack,
+      )
+      onError,
+    }) {
+      activeImageProvider.value = provider;
+      Widget buildLoading(BuildContext ctx) =>
+          progressIndicatorBuilder?.call(
+            ctx,
+            progressUrl,
+            DownloadProgress(progressUrl, null, 0),
+          ) ??
+          defaultLoading ??
+          const CenterTsumiruShimmerIndicator();
+
       if (imageBuilder != null) {
-        return AppUtils.wrapOn(wrapper, imageBuilder!(context, provider));
+        return AppUtils.wrapOn(
+          wrapper,
+          Image(
+            key: key.value,
+            image: provider,
+            frameBuilder: (ctx, child, frame, wasSync) => frame == null
+                ? buildLoading(ctx)
+                : imageBuilder!(ctx, provider),
+            errorBuilder: onError,
+          ),
+        );
       }
       return AppUtils.wrapOn(
         wrapper,
         Image(
+          key: key.value,
           image: provider,
           width: size?.width,
           height: size?.height,
           fit: fit ?? BoxFit.cover,
           frameBuilder: (ctx, child, frame, wasSync) =>
-              frame != null ? child : const CenterTsumiruShimmerIndicator(),
-          errorBuilder: (ctx, error, stack) => AppUtils.wrapOn(
-            wrapper,
-            Icon(
-              FluentIcons.image_off_24_regular,
-              color: ctx.theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
+              frame != null ? child : buildLoading(ctx),
+          errorBuilder: onError,
         ),
       );
     }
@@ -293,6 +323,11 @@ class ServerImage extends HookConsumerWidget {
             targetWidth: cacheWidth,
             targetHeight: cacheHeight,
           ),
+          progressUrl: localPath,
+          onError: (ctx, error, stack) => Icon(
+            FluentIcons.image_off_24_regular,
+            color: ctx.theme.colorScheme.onSurfaceVariant,
+          ),
         );
       }
       final ImageProvider provider = _capDecode(
@@ -300,6 +335,7 @@ class ServerImage extends HookConsumerWidget {
         cacheWidth,
         cacheHeight,
       );
+      activeImageProvider.value = provider;
       if (imageBuilder != null) {
         return AppUtils.wrapOn(wrapper, imageBuilder!(context, provider));
       }
@@ -433,7 +469,16 @@ class ServerImage extends HookConsumerWidget {
       final ready = await reloadServerImage(
         cacheKeys: {cacheKey},
         isCurrentSession: canReload,
-        evict: cacheManager.removeFile,
+        evict: (key) async {
+          await activeImageProvider.value?.evict();
+          await CachedNetworkImageProvider(
+            fetchUrl,
+            cacheKey: cacheKey,
+            cacheManager: cacheManager,
+            headers: httpHeaders,
+          ).evict();
+          await cacheManager.removeFile(key);
+        },
         refresh: () async {
           await ref
               .read(authCoordinatorProvider.notifier)
@@ -449,70 +494,61 @@ class ServerImage extends HookConsumerWidget {
       }
     };
 
-    Widget errorWidget(BuildContext context, String error, stackTrace) {
+    Widget errorContent(BuildContext context, String error, stackTrace) {
       failed.value = true;
       // Covers warmed before versioned keys existed sit under the unversioned
       // key, so a failed versioned fetch draws that entry instead of an error.
       if (coverVersion != null && !external) {
-        return AppUtils.wrapOn(
-          wrapper,
-          ServerImage(
-            imageUrl: imageUrl,
-            size: size,
-            fit: fit,
-            memCacheWidth: cacheWidth,
-            memCacheHeight: cacheHeight,
-          ),
+        return ServerImage(
+          imageUrl: imageUrl,
+          size: size,
+          fit: fit,
+          memCacheWidth: cacheWidth,
+          memCacheHeight: cacheHeight,
         );
       }
       final fallback = fallbackImageUrl;
       if (fallback != null && fallback.isNotEmpty && fallback != imageUrl) {
-        return AppUtils.wrapOn(
-          wrapper,
-          ServerImage(
-            imageUrl: fallback,
-            size: size,
-            fit: fit,
-            memCacheWidth: cacheWidth,
-            memCacheHeight: cacheHeight,
-            coverVersion: fallbackCoverVersion ?? coverVersion,
-          ),
+        return ServerImage(
+          imageUrl: fallback,
+          size: size,
+          fit: fit,
+          memCacheWidth: cacheWidth,
+          memCacheHeight: cacheHeight,
+          coverVersion: fallbackCoverVersion ?? coverVersion,
         );
       }
       if (showReloadButton) {
-        return AppUtils.wrapOn(
-          wrapper,
-          Padding(
-            padding: KEdgeInsets.a8.size,
-            child: Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(
-                    FluentIcons.image_off_24_regular,
-                    color: context.theme.colorScheme.onSurfaceVariant,
-                  ),
-                  const Gap(32),
-                  TextButton(
-                    onPressed: () => reload.value?.call(),
-                    child: Text(context.l10n.reload),
-                  ),
-                ],
-              ),
+        return Padding(
+          padding: KEdgeInsets.a8.size,
+          child: Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  FluentIcons.image_off_24_regular,
+                  color: context.theme.colorScheme.onSurfaceVariant,
+                ),
+                const Gap(32),
+                TextButton(
+                  onPressed: () => reload.value?.call(),
+                  child: Text(context.l10n.reload),
+                ),
+              ],
             ),
           ),
         );
       } else {
-        return AppUtils.wrapOn(
-          wrapper,
-          Icon(
-            FluentIcons.image_off_24_regular,
-            color: context.theme.colorScheme.onSurfaceVariant,
-          ),
+        return Icon(
+          FluentIcons.image_off_24_regular,
+          color: context.theme.colorScheme.onSurfaceVariant,
         );
       }
     }
+
+    Widget errorWidget(BuildContext context, String error, stackTrace) =>
+        AppUtils.wrapOn(wrapper, errorContent(context, error, stackTrace));
 
     // Some cover hosts send no CORS headers, so byte fetches fail on web.
     if (external && kIsWeb) {
@@ -539,13 +575,21 @@ class ServerImage extends HookConsumerWidget {
           webHtmlElementStrategy: WebHtmlElementStrategy.prefer,
           frameBuilder: (ctx, child, frame, wasSync) =>
               frame != null ? child : defaultIndicator,
-          errorBuilder: (ctx, error, stack) => errorWidget(ctx, '', stack),
+          errorBuilder: (ctx, error, stack) => errorContent(ctx, '', stack),
         ),
       );
     }
 
     if (imageBuilder != null && ref.watch(textureLimitProvider).isLoading) {
-      return AppUtils.wrapOn(wrapper, defaultIndicator);
+      return AppUtils.wrapOn(
+        wrapper,
+        progressIndicatorBuilder?.call(
+              context,
+              fetchUrl,
+              DownloadProgress(fetchUrl, null, 0),
+            ) ??
+            defaultIndicator,
+      );
     }
 
     if (wantCrop) {
@@ -558,6 +602,9 @@ class ServerImage extends HookConsumerWidget {
           targetWidth: cacheWidth,
           targetHeight: cacheHeight,
         ),
+        progressUrl: fetchUrl,
+        defaultLoading: defaultIndicator,
+        onError: (ctx, error, stack) => errorContent(ctx, '', stack),
       );
     }
 
@@ -572,18 +619,26 @@ class ServerImage extends HookConsumerWidget {
         cacheWidth,
         cacheHeight,
       );
+      activeImageProvider.value = provider;
       return AppUtils.wrapOn(
         wrapper,
         Image(
           key: key.value,
           image: provider,
           frameBuilder: (ctx, child, frame, wasSync) => frame == null
-              ? defaultIndicator
+              ? (progressIndicatorBuilder?.call(
+                      ctx,
+                      fetchUrl,
+                      DownloadProgress(fetchUrl, null, 0),
+                    ) ??
+                    defaultIndicator)
               : imageBuilder!(ctx, provider),
-          errorBuilder: (ctx, error, stack) => errorWidget(ctx, '', stack),
+          errorBuilder: (ctx, error, stack) => errorContent(ctx, '', stack),
         ),
       );
     }
+
+    activeImageProvider.value = null;
 
     // cached_network_image passes imageBuilder a raw provider, so inject its decode cap here.
     final imageBuilderCapped = imageBuilder == null

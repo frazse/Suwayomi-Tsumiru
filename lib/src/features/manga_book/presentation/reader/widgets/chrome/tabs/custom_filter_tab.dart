@@ -12,6 +12,7 @@ import '../../../../../../../utils/extensions/custom_extensions.dart';
 import '../../../../../../../widgets/compact_switch.dart';
 import '../../../controller/reader_preview_channel.dart';
 import '../../../controller/reader_settings_model.dart';
+import '../../../upscaler/page_upscaler_provider.dart';
 
 int _argbChannel(int argb, int shift) => (argb >> shift) & 0xFF;
 
@@ -33,11 +34,35 @@ class CustomFilterTab extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final settings = ref.watch(readerSettingsModelProvider(mangaId));
     final model = ref.read(readerSettingsModelProvider(mangaId).notifier);
+    final upscalerMode = ref.watch(pageUpscalerModeProvider);
 
     // I7: own scroll view; never the sheet's controller.
     return ListView(
       primary: false,
       children: [
+        const _SectionLabel('Page Upscaler'),
+        _ChipRow(
+          children: [
+            for (final mode in PageUpscalerMode.availableValues)
+              FilterChip(
+                selected: upscalerMode == mode,
+                showCheckmark: false,
+                label: Text(mode.label),
+                onSelected: (_) =>
+                    ref.read(pageUpscalerModeProvider.notifier).update(mode),
+              ),
+          ],
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+          child: Text(
+            upscalerMode.description,
+            style: context.theme.textTheme.bodySmall?.copyWith(
+              color: context.theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+        const Divider(height: 1),
         CompactSwitchListTile(
           controlAffinity: ListTileControlAffinity.trailing,
           title: Text(context.l10n.customBrightness),

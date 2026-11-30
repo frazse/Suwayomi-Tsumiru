@@ -11,6 +11,7 @@ import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../../../../utils/avif/avif_codec.dart';
+import '../../../upscaler/upscaled_page_image.dart';
 import 'measure_size.dart';
 
 const _stripChannel = MethodChannel('tsumiru/page_strips');
@@ -320,7 +321,7 @@ class _LazyStripState extends State<_LazyStrip> {
   Widget build(BuildContext context) {
     _schedule();
     if (!_nearViewport) return const SizedBox.expand();
-    return Image(
+    return UpscaledPageImage(
       image: widget.image,
       fit: BoxFit.fill,
       gaplessPlayback: true,

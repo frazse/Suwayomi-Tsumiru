@@ -107,6 +107,8 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   generate: true
+  shaders:
+    - shaders/page_upscaler.frag
   # assets/icons/launcher/ holds build-time sources only and stays out of the bundle.
   assets:
     - assets/icons/

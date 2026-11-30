@@ -4,12 +4,15 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
+import 'dart:async';
+
 import 'package:fluentui_system_icons/fluentui_system_icons.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_hooks/flutter_hooks.dart';
+import 'package:flutter_hooks/flutter_hooks.dart' hide useTabController;
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:infinite_scroll_pagination/infinite_scroll_pagination.dart';
+import 'package:material_hooks/material_hooks.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../constants/app_sizes.dart';
@@ -18,12 +21,18 @@ import '../../../../routes/router_config.dart';
 import '../../../../utils/extensions/custom_extensions.dart';
 import '../../../../utils/hooks/paging_controller_hook.dart';
 import '../../../../utils/motion/reduce_motion.dart';
+import '../../../../widgets/count_pill.dart';
 import '../../../../widgets/custom_circular_progress_indicator.dart';
 import '../../../../widgets/desktop/desktop_page_frame.dart';
 import '../../../../widgets/desktop/desktop_top_bar.dart';
+import '../../../../widgets/desktop/desktop_view_switch.dart';
 import '../../../../widgets/emoticons.dart';
 import '../../../../widgets/inline_retry_row.dart';
+import '../../../../widgets/touch_tab_pager.dart';
+import '../../../hotkeys/presentation/gamepad_button_badge.dart';
+import '../../../hotkeys/presentation/gamepad_navigation.dart';
 import '../../../library/presentation/library/controller/library_controller.dart';
+import '../../../library/presentation/library/controller/library_manga_list.dart';
 import '../../../library/presentation/library/widgets/desktop_library_panels.dart';
 import '../../../library/presentation/library/widgets/desktop_library_toolbar.dart';
 import '../../../quick_open/presentation/unified_search/desktop_search_field.dart';
@@ -35,6 +44,7 @@ import '../../../settings/presentation/syncyomi/syncyomi_sync.dart';
 import '../../data/updates/updates_repository.dart';
 import '../../domain/chapter/chapter_model.dart';
 import '../../domain/chapter/graphql/__generated__/fragment.graphql.dart';
+import '../../domain/manga/manga_model.dart';
 import '../../domain/updates/updates_grouping.dart';
 import '../../domain/updates/updates_row_patch.dart';
 import '../../widgets/chapter_actions/multi_chapters_actions_bottom_app_bar.dart';
@@ -43,8 +53,13 @@ import '../../widgets/update_status_popup_menu.dart';
 import '../manga_details/controller/manga_details_controller.dart';
 import '../manga_details/widgets/chapter_selection_header.dart';
 import '../reader/controller/reader_controller.dart';
+import '../reader/guided/dual_screen_controller.dart';
+import 'controller/catch_up_controller.dart';
+import 'controller/scanlator_auto_read_controller.dart';
 import 'controller/updates_filter_controller.dart';
 import 'controller/updates_grouping_controller.dart';
+import 'widgets/auto_read_tab.dart';
+import 'widgets/catch_up_tab.dart';
 import 'widgets/chapter_manga_grouped_tile.dart';
 import 'widgets/chapter_manga_list_tile.dart';
 import 'widgets/updates_filter.dart';
@@ -687,8 +702,13 @@ class UpdatesScreen extends HookConsumerWidget {
       if (running == null) return;
       if (lastRunningUpdates.value && !running) {
         liveUpdate();
+        ref.invalidate(libraryMangaListProvider);
+        ref.invalidate(catchUpNewChapterCountsProvider);
       }
       lastRunningUpdates.value = running;
+    });
+    ref.listen(scanlatorAutoReadRevisionProvider, (_, _) {
+      if (screenContext.mounted) resetList();
     });
     // Skip the mount run to avoid fetching page zero twice; later server-side filter changes reset all pages.
     final isFilterMount = useRef(true);
@@ -700,6 +720,33 @@ class UpdatesScreen extends HookConsumerWidget {
       resetList();
       return null;
     }, [filter]);
+    final tabController = useTabController(
+      initialLength: 3,
+      animationDuration: context.reduceMotion
+          ? Duration.zero
+          : kTabScrollDuration,
+      keys: [context.reduceMotion],
+    );
+    useListenable(tabController);
+    final isCatchUpTab = tabController.index == 1;
+    final isAutoReadTab = tabController.index == 2;
+    useEffect(() {
+      DualScreenService.instance.updatesCatchUpSelected.value = isCatchUpTab;
+      return null;
+    }, [isCatchUpTab]);
+    useEffect(
+      () => () {
+        DualScreenService.instance.updatesCatchUpSelected.value = false;
+      },
+      const [],
+    );
+    final caughtUpCount =
+        ref.watch(catchUpSectionsProvider).value?.caughtUpNewReleases.length ??
+        0;
+    final autoReadCount = ref.watch(
+      scanlatorAutoReadProvider.select((s) => s.activeCount),
+    );
+
     final selecting = selectedChapters.value.isNotEmpty;
     final desktop = context.usesDesktopShell;
     final topBar = showsMergedTopBar(context);
@@ -854,6 +901,80 @@ class UpdatesScreen extends HookConsumerWidget {
         ),
       ),
     );
+    void openMobileFilterSheet() {
+      showModalBottomSheet(
+        context: context,
+        isScrollControlled: true,
+        shape: RoundedRectangleBorder(
+          borderRadius: KBorderRadius.rT16.radius,
+        ),
+        clipBehavior: Clip.hardEdge,
+        builder: (_) => const UpdatesFilterSheet(),
+        sheetAnimationStyle: context.motionStyle,
+      );
+    }
+
+    useGamepadScreenBinding(
+      ref,
+      onCycleSubTab: selecting
+          ? null
+          : (delta) {
+              final next = (tabController.index + delta) % tabController.length;
+              tabController.animateTo(next);
+              return true;
+            },
+      onSecondaryAction: () {
+        if (isCatchUpTab) {
+          unawaited(ref.read(catchUpSortModeProvider.notifier).cycle());
+        } else if (isAutoReadTab) {
+          unawaited(
+            ref.read(scanlatorAutoReadProvider.notifier).scanLibraryDuplicates(),
+          );
+        } else if (desktop) {
+          showAnchoredPanel(
+            context: context,
+            buttonKey: filterButtonKey,
+            focusNode: filterFocus,
+            panelWidth: 400,
+            child: const UpdatesFilterPanel(),
+          );
+        } else {
+          openMobileFilterSheet();
+        }
+      },
+      onSelectAction: () {
+        final target = DualScreenService.instance.focusedManga.value;
+        if (target == null) return false;
+        final latest =
+            ref
+                .read(libraryMangaListProvider)
+                .value
+                ?.where((m) => m.id == target.id)
+                .firstOrNull ??
+            target;
+        final resumeChapterId = resolveQuickResumeChapterId(latest);
+        if (resumeChapterId != null) {
+          unawaited(
+            ReaderRoute(
+              mangaId: latest.id,
+              chapterId: resumeChapterId,
+              showReaderLayoutAnimation: true,
+            ).push(context),
+          );
+        } else {
+          unawaited(MangaRoute(mangaId: latest.id).push(context));
+        }
+        return true;
+      },
+    );
+
+    void onSynced() {
+      resetList();
+      ref.invalidate(libraryMangaListProvider);
+      ref.invalidate(catchUpNewChapterCountsProvider);
+    }
+
+    final showUpdatesToolbar = !isCatchUpTab && !isAutoReadTab;
     List<Widget> desktopActions(bool compact) => [
       if (compact)
         Tooltip(message: updateState.label, child: buildUpdateBox(true))
@@ -866,14 +987,16 @@ class UpdatesScreen extends HookConsumerWidget {
         )
       else
         buildUpcomingBox(false),
-      if (compact)
-        Tooltip(message: context.l10n.filter, child: buildFilterBox(true))
-      else
-        buildFilterBox(false),
-      buildDisplayBox(compact),
+      if (showUpdatesToolbar) ...[
+        if (compact)
+          Tooltip(message: context.l10n.filter, child: buildFilterBox(true))
+        else
+          buildFilterBox(false),
+        buildDisplayBox(compact),
+      ],
       IconTheme.merge(
         data: const IconThemeData(size: 20),
-        child: SyncYomiSyncButton(onSynced: resetList),
+        child: SyncYomiSyncButton(onSynced: onSynced),
       ),
       IconTheme.merge(
         data: const IconThemeData(size: 20),
@@ -884,22 +1007,17 @@ class UpdatesScreen extends HookConsumerWidget {
       if (phone && !persistentBox)
         const PhoneSearchEntry(origin: PhoneSearchOrigin.plain),
       if (desktop) ...desktopActions(false) else ...[
-        SyncYomiSyncButton(onSynced: resetList),
-        IconButton(
-          icon: const Icon(FluentIcons.filter_24_regular),
-          tooltip: context.l10n.filter,
-          color: hasActiveFilters ? scheme.primary : null,
-          onPressed: () => showModalBottomSheet(
-            context: context,
-            isScrollControlled: true,
-            shape: RoundedRectangleBorder(
-              borderRadius: KBorderRadius.rT16.radius,
+        SyncYomiSyncButton(onSynced: onSynced),
+        if (showUpdatesToolbar)
+          GamepadIconPrompt(
+            button: GamepadButton.y,
+            child: IconButton(
+              icon: const Icon(FluentIcons.filter_24_regular),
+              tooltip: context.l10n.filter,
+              color: hasActiveFilters ? scheme.primary : null,
+              onPressed: openMobileFilterSheet,
             ),
-            clipBehavior: Clip.hardEdge,
-            builder: (_) => const UpdatesFilterSheet(),
-            sheetAnimationStyle: context.motionStyle,
           ),
-        ),
         IconButton(
           icon: const Icon(FluentIcons.calendar_month_24_regular),
           tooltip: context.l10n.upcoming,
@@ -940,6 +1058,93 @@ class UpdatesScreen extends HookConsumerWidget {
         lastUpdated != null &&
         !(desktop && selecting) &&
         (int.tryParse(lastUpdated) ?? 0) > 0;
+    final PreferredSizeWidget mobileTabBar = GamepadTabBarFrame(
+      tabBar: TabBar(
+        dividerColor: Colors.transparent,
+        isScrollable: true,
+        controller: tabController,
+        tabs: [
+          Tab(text: context.l10n.updates),
+          Tab(
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text('Catch-up'),
+                if (caughtUpCount > 0) ...[
+                  const SizedBox(width: 6),
+                  CountPill(count: caughtUpCount),
+                ],
+              ],
+            ),
+          ),
+          Tab(
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text('Auto-read'),
+                if (autoReadCount > 0) ...[
+                  const SizedBox(width: 6),
+                  CountPill(count: autoReadCount),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+    final PreferredSizeWidget? mobileAppBarBottom;
+    if (persistentBox && !selecting) {
+      const searchBottom = PhoneSearchBoxBottom(origin: PhoneSearchOrigin.plain);
+      mobileAppBarBottom = _StackedPreferredBottom(
+        children: [searchBottom, mobileTabBar],
+      );
+    } else if (persistentBox) {
+      mobileAppBarBottom = const PhoneSearchBoxBottom(
+        origin: PhoneSearchOrigin.plain,
+      );
+    } else if (!selecting) {
+      mobileAppBarBottom = mobileTabBar;
+    } else {
+      mobileAppBarBottom = null;
+    }
+
+    final allUpdatesView = RefreshIndicator(
+      onRefresh: () async => resetList(),
+      child: CustomScrollView(
+        slivers: [
+          if (showLastUpdated)
+            SliverToBoxAdapter(
+              child: _lastUpdatedLine(context, lastUpdated),
+            ),
+          _UpdatesPagedList(
+            controller: controller,
+            groupingMode: groupingMode,
+            displayMode: displayMode,
+            gridWidth: gridWidth,
+            fixedColumns: fixedColumns,
+            selectedChapters: selectedChapters,
+            selectionAnchor: selectionAnchor,
+            getGeneration: () => generation.value,
+            screenContext: screenContext,
+            resetList: resetList,
+            refetchChapter: (id) => refetchChapter(ref, id),
+            lastUpdatedAboveList: showLastUpdated,
+          ),
+        ],
+      ),
+    );
+
+    final Widget tabBody = selecting
+        ? allUpdatesView
+        : TouchTabPager(
+            controller: tabController,
+            children: [
+              allUpdatesView,
+              const CatchUpTab(),
+              const AutoReadTab(),
+            ],
+          );
+
     final scaffold = Scaffold(
       floatingActionButton: selecting || desktop
           ? null
@@ -960,9 +1165,7 @@ class UpdatesScreen extends HookConsumerWidget {
                       ),
                     )
                   : Text(context.l10n.updates),
-              bottom: persistentBox
-                  ? const PhoneSearchBoxBottom(origin: PhoneSearchOrigin.plain)
-                  : null,
+              bottom: mobileAppBarBottom,
               actions: actions,
             ),
       bottomSheet: selecting && !desktop
@@ -973,33 +1176,19 @@ class UpdatesScreen extends HookConsumerWidget {
           : null,
       body: Column(
         children: [
-          ?selectionHeader,
-          Expanded(
-            child: RefreshIndicator(
-              onRefresh: () async => resetList(),
-              child: CustomScrollView(
-                slivers: [
-                  if (showLastUpdated)
-                    SliverToBoxAdapter(
-                      child: _lastUpdatedLine(context, lastUpdated),
-                    ),
-                  _UpdatesPagedList(
-                    controller: controller,
-                    groupingMode: groupingMode,
-                    displayMode: displayMode,
-                    gridWidth: gridWidth,
-                    fixedColumns: fixedColumns,
-                    selectedChapters: selectedChapters,
-                    selectionAnchor: selectionAnchor,
-                    getGeneration: () => generation.value,
-                    screenContext: screenContext,
-                    resetList: resetList,
-                    refetchChapter: (id) => refetchChapter(ref, id),
-                    lastUpdatedAboveList: showLastUpdated,
-                  ),
-                ],
-              ),
+          if (desktop && !selecting)
+            DesktopViewSwitchBar(
+              labels: [context.l10n.updates, 'Catch-up', 'Auto-read'],
+              counts: [0, caughtUpCount, autoReadCount],
+              selectedIndex: tabController.index,
+              onChanged: tabController.animateTo,
             ),
+          ?selectionHeader,
+          Expanded(child: tabBody),
+          _UpdatesGamepadHintStrip(
+            isCatchUpTab: isCatchUpTab,
+            isAutoReadTab: isAutoReadTab,
+            selecting: selecting,
           ),
         ],
       ),
@@ -1045,13 +1234,154 @@ class UpdatesScreen extends HookConsumerWidget {
           return desktopToolbarRow(
             search: search,
             actions: desktopActions(compact),
-            spacedActionCount: 4,
+            spacedActionCount: showUpdatesToolbar ? 4 : 2,
             gap: compact ? 4 : kDesktopTopBarGap,
           );
         },
       ),
       minWidth: updatesTopBarSlotMinWidth(),
       child: content,
+    );
+  }
+}
+
+class _StackedPreferredBottom extends StatelessWidget
+    implements PreferredSizeWidget {
+  const _StackedPreferredBottom({required this.children});
+
+  final List<PreferredSizeWidget> children;
+
+  @override
+  Size get preferredSize {
+    var height = 0.0;
+    for (final child in children) {
+      height += child.preferredSize.height;
+    }
+    return Size.fromHeight(height);
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    mainAxisSize: MainAxisSize.min,
+    children: children,
+  );
+}
+
+class _UpdatesGamepadHintStrip extends HookConsumerWidget {
+  const _UpdatesGamepadHintStrip({
+    required this.isCatchUpTab,
+    required this.isAutoReadTab,
+    required this.selecting,
+  });
+
+  final bool isCatchUpTab;
+  final bool isAutoReadTab;
+  final bool selecting;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final showPrompts = ref.watch(gamepadPromptsVisibleProvider);
+    if (!showPrompts || selecting) return const SizedBox.shrink();
+
+    final focused = useValueListenable(DualScreenService.instance.focusedManga);
+    final cs = Theme.of(context).colorScheme;
+    final labelStyle = Theme.of(context).textTheme.labelSmall?.copyWith(
+      color: cs.onSurfaceVariant,
+      fontWeight: FontWeight.w500,
+    );
+
+    final String selectLabel;
+    final bool selectHighlighted;
+    if (focused != null) {
+      final hasResume = resolveQuickResumeChapterId(focused) != null;
+      selectLabel = hasResume
+          ? (focused.hasStartedReading ? 'Resume' : 'Start')
+          : 'Details';
+      selectHighlighted = true;
+    } else {
+      selectLabel = 'Nav';
+      selectHighlighted = false;
+    }
+
+    Widget hint(
+      List<GamepadButton> buttons,
+      String text, {
+      bool accent = false,
+    }) {
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (var i = 0; i < buttons.length; i++) ...[
+            if (i > 0) const SizedBox(width: 2),
+            GamepadButtonBadge(
+              buttons[i],
+              compact: true,
+              forceVisible: true,
+            ),
+          ],
+          const SizedBox(width: 5),
+          Text(
+            text,
+            maxLines: 1,
+            softWrap: false,
+            style: accent
+                ? labelStyle?.copyWith(
+                    color: cs.primary,
+                    fontWeight: FontWeight.w700,
+                  )
+                : labelStyle,
+          ),
+        ],
+      );
+    }
+
+    return ExcludeFocus(
+      child: IgnorePointer(
+        child: Container(
+          width: double.infinity,
+          decoration: BoxDecoration(
+            color: cs.surfaceContainerLow,
+            border: Border(
+              top: BorderSide(
+                color: cs.outlineVariant.withValues(alpha: 0.45),
+                width: 1,
+              ),
+            ),
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                hint(
+                  const [GamepadButton.a],
+                  isCatchUpTab || isAutoReadTab ? 'Open' : 'Read',
+                ),
+                const SizedBox(width: 14),
+                hint(
+                  const [GamepadButton.select],
+                  selectLabel,
+                  accent: selectHighlighted,
+                ),
+                const SizedBox(width: 14),
+                hint(
+                  const [GamepadButton.y],
+                  isCatchUpTab
+                      ? 'Sort'
+                      : isAutoReadTab
+                      ? 'Scan'
+                      : 'Filter',
+                ),
+                const SizedBox(width: 14),
+                hint(const [GamepadButton.l1, GamepadButton.r1], 'Tab'),
+                const SizedBox(width: 14),
+                hint(const [GamepadButton.l2, GamepadButton.r2], 'Tabs'),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

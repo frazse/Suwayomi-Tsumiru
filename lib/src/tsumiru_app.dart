@@ -6,6 +6,7 @@
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:fluttertoast/fluttertoast.dart';
@@ -109,6 +110,13 @@ class TsumiruApp extends HookConsumerWidget {
     final isTrueBlack = ref.watch(isTrueBlackProvider).ifNull();
     applyForcePortrait(ref.watch(forcePortraitProvider).ifNull());
     return MaterialApp.router(
+      shortcuts: <ShortcutActivator, Intent>{
+        ...WidgetsApp.defaultShortcuts,
+        const SingleActivator(LogicalKeyboardKey.gameButtonA):
+            const ActivateIntent(),
+        const SingleActivator(LogicalKeyboardKey.gameButtonB):
+            const DismissIntent(),
+      },
       builder: (context, child) {
         final toastWrapped = FToastBuilder()(context, child);
         return ScrollbarTheme(

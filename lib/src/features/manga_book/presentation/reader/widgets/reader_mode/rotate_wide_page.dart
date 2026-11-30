@@ -6,6 +6,8 @@
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../upscaler/upscaled_page_image.dart';
+
 /// Rotates wide pages ±90°; aspect lookup reuses the decoded image without fetching again.
 class RotateWidePage extends StatefulWidget {
   const RotateWidePage({
@@ -67,7 +69,10 @@ class _RotateWidePageState extends State<RotateWidePage> {
 
   @override
   Widget build(BuildContext context) {
-    final image = Image(image: widget.imageProvider, fit: widget.fit);
+    final image = UpscaledPageImage(
+      image: widget.imageProvider,
+      fit: widget.fit,
+    );
     if (!_isWide) return image;
     return RotatedBox(quarterTurns: widget.invert ? -1 : 1, child: image);
   }

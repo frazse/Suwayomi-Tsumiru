@@ -8,6 +8,7 @@ import 'dart:async';
 
 import 'package:flutter_android_volume_keydown/flutter_android_volume_keydown.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
+import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:hooks_riverpod/legacy.dart';
 import 'package:material_ui/material_ui.dart';
@@ -17,8 +18,10 @@ import '../../../../../constants/enum.dart';
 import '../../../../../constants/reader_keyboard_shortcuts.dart';
 import '../../../../../routes/router_config.dart';
 import '../../../../../utils/extensions/custom_extensions.dart';
+import '../../../../../utils/misc/toast/toast.dart';
 import '../../../../../utils/motion/reduce_motion.dart';
 import '../../../../../widgets/popup_widgets/radio_list_popup.dart';
+import '../../../../hotkeys/presentation/gamepad_navigation.dart';
 import '../../../../settings/presentation/reader/widgets/reader_force_horizontal_seekbar_tile/reader_force_horizontal_seekbar_tile.dart';
 import '../../../../settings/presentation/reader/widgets/reader_general_prefs/reader_general_prefs.dart';
 import '../../../../settings/presentation/reader/widgets/reader_initial_overlay_tile/reader_initial_overlay_tile.dart';
@@ -603,17 +606,43 @@ class ReaderWrapper extends HookConsumerWidget {
       pushPreviousChapter(openAtEnd: true);
     }, [nextPrevChapterPair, manga.id, resolvedReaderMode]);
 
-    // Keep a managed focus node to restore focus after settings dismissal.
+    // Keep managed focus nodes for page reading and the chrome overlay.
     final readerFocusNode = useFocusNode(debugLabel: 'reader-scroll');
+    final chromeFocusScope = useFocusScopeNode(debugLabel: 'reader-chrome');
     useEffect(() {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (readerFocusNode.context != null &&
+        if (visibility.value) {
+          if (chromeFocusScope.context != null &&
+              !chromeFocusScope.hasFocus) {
+            final target = findInitialGamepadFocusTarget(
+              rootScope: chromeFocusScope,
+            );
+            (target ?? chromeFocusScope).requestFocus();
+          }
+        } else if (readerFocusNode.context != null &&
             !readerFocusNode.hasPrimaryFocus) {
-          readerFocusNode.requestFocus();
+          final primary = FocusManager.instance.primaryFocus;
+          final editing = primary?.context?.widget is EditableText;
+          if (!editing) readerFocusNode.requestFocus();
         }
       });
       return null;
-    }, const []);
+    }, [visibility.value]);
+
+    void toggleGuidedReading() {
+      if (!isPagedReaderMode(resolvedReaderMode)) return;
+      final settings = ref.read(readerSettingsModelProvider(manga.id));
+      final next = !settings.guidedReading;
+      ref
+          .read(readerSettingsModelProvider(manga.id).notifier)
+          .setGuidedReading(next);
+      ref
+          .read(toastProvider)
+          ?.show(
+            '${context.l10n.guidedReading}: ${next ? 'ON' : 'OFF'}',
+            withMicrotask: true,
+          );
+    }
 
     // No subscription while the menu is open, so Android handles the keys.
     useEffect(() {
@@ -650,8 +679,73 @@ class ReaderWrapper extends HookConsumerWidget {
                 .color(context),
         extendBodyBehindAppBar: true,
         extendBody: true,
-        body: Stack(
-          children: [
+        body: Actions(
+          // Override shell-level gamepad actions while inside the reader so
+          // B/X/Y/L1/R1/L2/R2/Start/Select control reading & overlay instead
+          // of leaking to the main navigation shell.
+          actions: {
+            GamepadBackIntent: CallbackAction<GamepadBackIntent>(
+              onInvoke: (_) {
+                if (visibility.value) {
+                  visibility.value = false;
+                } else if (context.mounted && GoRouter.of(context).canPop()) {
+                  context.pop();
+                }
+                return null;
+              },
+            ),
+            GamepadStartIntent: CallbackAction<GamepadStartIntent>(
+              onInvoke: (_) {
+                visibility.value = !visibility.value;
+                return null;
+              },
+            ),
+            GamepadSecondaryActionIntent:
+                CallbackAction<GamepadSecondaryActionIntent>(
+                  onInvoke: (_) {
+                    visibility.value = !visibility.value;
+                    return null;
+                  },
+                ),
+            GamepadPrimaryActionIntent:
+                CallbackAction<GamepadPrimaryActionIntent>(
+                  onInvoke: (_) {
+                    toggleGuidedReading();
+                    return null;
+                  },
+                ),
+            GamepadToggleNavFocusIntent:
+                CallbackAction<GamepadToggleNavFocusIntent>(
+                  onInvoke: (_) {
+                    toggleGuidedReading();
+                    return null;
+                  },
+                ),
+            GamepadShoulderIntent: CallbackAction<GamepadShoulderIntent>(
+              onInvoke: (intent) {
+                final isRtl = isRTLReaderMode(resolvedReaderMode);
+                final forward = isRtl ? intent.delta < 0 : intent.delta > 0;
+                if (forward) {
+                  invertTap ? onAdvancePrevious() : onAdvanceNext();
+                } else {
+                  invertTap ? onAdvanceNext() : onAdvancePrevious();
+                }
+                return null;
+              },
+            ),
+            GamepadMainTabIntent: CallbackAction<GamepadMainTabIntent>(
+              onInvoke: (intent) {
+                if (intent.delta < 0) {
+                  if (!pushPreviousChapter()) onReaderPrevious();
+                } else {
+                  if (!pushNextChapter()) onReaderNext();
+                }
+                return null;
+              },
+            ),
+          },
+          child: Stack(
+            children: [
             Positioned.fill(
               child: Shortcuts.manager(
                 manager: readerShortcutManager(
@@ -688,6 +782,13 @@ class ReaderWrapper extends HookConsumerWidget {
                         return null;
                       },
                     ),
+                    ToggleGuidedModeIntent:
+                        CallbackAction<ToggleGuidedModeIntent>(
+                          onInvoke: (_) {
+                            toggleGuidedReading();
+                            return null;
+                          },
+                        ),
                     ToggleOffsetDoublePagesIntent:
                         CallbackAction<ToggleOffsetDoublePagesIntent>(
                           onInvoke: (intent) {
@@ -825,6 +926,7 @@ class ReaderWrapper extends HookConsumerWidget {
             ),
             Positioned.fill(
               child: ReaderChrome(
+                chromeFocusScope: chromeFocusScope,
                 readerScanlatorGroup: readerScanlatorGroup ?? '',
                 manga: manga,
                 chapter: chapter,
@@ -866,6 +968,7 @@ class ReaderWrapper extends HookConsumerWidget {
               ),
             ),
           ],
+        ),
         ),
       ),
     );

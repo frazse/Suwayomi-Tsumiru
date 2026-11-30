@@ -16,6 +16,7 @@ import '../../../constants/enum.dart';
 import '../../../constants/gen/assets.gen.dart';
 import '../../../features/manga_book/domain/manga/manga_model.dart';
 import '../../../features/manga_book/presentation/manga_thumbnail_viewer/cover_viewer.dart';
+import '../../../features/manga_book/presentation/reader/guided/dual_screen_controller.dart';
 import '../../../utils/extensions/custom_extensions.dart';
 import '../../../utils/theme/brand.dart';
 import '../../custom_circular_progress_indicator.dart';
@@ -72,6 +73,8 @@ class MangaCoverGridTile extends StatefulWidget {
     this.subtitle,
     this.subtitleSuffix,
     this.dimmed = false,
+    this.focusNode,
+    this.onNonPointerFocusChange,
   });
   final MangaDto? manga;
   final VoidCallback? onPressed;
@@ -86,6 +89,13 @@ class MangaCoverGridTile extends StatefulWidget {
   final String? subtitle;
   final Widget? subtitleSuffix;
   final bool dimmed;
+
+  /// Optional external [FocusNode] for parents that track or restore tile focus.
+  final FocusNode? focusNode;
+
+  /// Called with `true` when this tile gains non-pointer (keyboard/gamepad)
+  /// focus, or `false` when it loses focus (or gains focus from a tap).
+  final ValueChanged<bool>? onNonPointerFocusChange;
 
   /// Non-null adds a button opening the next unread chapter.
   final VoidCallback? onContinueReading;
@@ -122,18 +132,58 @@ class _MangaCoverGridTileState extends State<MangaCoverGridTile> {
   var _hovered = false;
   var _focused = false;
   var _pointerFocused = false;
-  late final _focusNode = FocusNode(onKeyEvent: _onKeyEvent);
+  FocusNode? _ownedFocusNode;
+  FocusNode? _attachedExternalNode;
+  FocusOnKeyEventCallback? _previousExternalOnKeyEvent;
+
+  FocusNode get _focusNode => widget.focusNode ?? _ownedFocusNode!;
 
   @override
   void initState() {
     super.initState();
+    _attachFocusNode();
+    _focused = _focusNode.hasFocus;
     FocusManager.instance.addHighlightModeListener(_onHighlightModeChanged);
+  }
+
+  @override
+  void didUpdateWidget(MangaCoverGridTile oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.focusNode != widget.focusNode) {
+      _detachExternalFocusNode();
+      _attachFocusNode();
+      _focused = _focusNode.hasFocus;
+      if (!_focused) _pointerFocused = false;
+    }
+  }
+
+  void _attachFocusNode() {
+    final external = widget.focusNode;
+    if (external != null) {
+      _attachedExternalNode = external;
+      _previousExternalOnKeyEvent = external.onKeyEvent;
+      external.onKeyEvent = _onKeyEvent;
+    } else {
+      _ownedFocusNode ??= FocusNode(onKeyEvent: _onKeyEvent);
+    }
+  }
+
+  void _detachExternalFocusNode() {
+    final external = _attachedExternalNode;
+    if (external != null) {
+      if (identical(external.onKeyEvent, _onKeyEvent)) {
+        external.onKeyEvent = _previousExternalOnKeyEvent;
+      }
+      _attachedExternalNode = null;
+      _previousExternalOnKeyEvent = null;
+    }
   }
 
   @override
   void dispose() {
     FocusManager.instance.removeHighlightModeListener(_onHighlightModeChanged);
-    _focusNode.dispose();
+    _detachExternalFocusNode();
+    _ownedFocusNode?.dispose();
     super.dispose();
   }
 
@@ -145,7 +195,8 @@ class _MangaCoverGridTileState extends State<MangaCoverGridTile> {
     if (_pointerFocused && event is KeyDownEvent) {
       setState(() => _pointerFocused = false);
     }
-    return KeyEventResult.ignored;
+    return _previousExternalOnKeyEvent?.call(node, event) ??
+        KeyEventResult.ignored;
   }
 
   bool get _overlayTitle => widget.showTitle && !widget.titleBelow;
@@ -178,10 +229,17 @@ class _MangaCoverGridTileState extends State<MangaCoverGridTile> {
         focusColor: Colors.transparent,
         onTapDown: (_) => setState(() => _pointerFocused = true),
         onHover: (hovered) => setState(() => _hovered = hovered),
-        onFocusChange: (focused) => setState(() {
-          _focused = focused;
-          if (!focused) _pointerFocused = false;
-        }),
+        onFocusChange: (focused) {
+          setState(() {
+            _focused = focused;
+            if (!focused) _pointerFocused = false;
+          });
+          final nonPointerFocused = focused && !_pointerFocused;
+          if (nonPointerFocused && widget.manga != null) {
+            DualScreenService.instance.reportFocusedManga(widget.manga);
+          }
+          widget.onNonPointerFocusChange?.call(nonPointerFocused);
+        },
         onTap: () {
           _focusNode.requestFocus();
           if (widget.onPressed != null) {
@@ -254,14 +312,17 @@ class _MangaCoverGridTileState extends State<MangaCoverGridTile> {
     required bool outline,
     required bool freeform,
   }) {
+    final primary = context.theme.colorScheme.primary;
     return Card(
       clipBehavior: Clip.antiAlias,
+      elevation: _keyboardFocused ? 6 : null,
+      shadowColor: _keyboardFocused ? primary.withValues(alpha: 0.6) : null,
       shape: RoundedRectangleBorder(
         borderRadius: KBorderRadius.r12.radius,
-        side: widget.selected
-            ? BorderSide(color: context.theme.colorScheme.primary, width: 3)
-            : _hovered || _keyboardFocused || widget.highlighted
-            ? BorderSide(color: context.theme.colorScheme.primary, width: 2)
+        side: widget.selected || _keyboardFocused
+            ? BorderSide(color: primary, width: 3)
+            : _hovered || widget.highlighted
+            ? BorderSide(color: primary, width: 2)
             : outline
             ? BorderSide(
                 color: context.theme.colorScheme.outlineVariant,

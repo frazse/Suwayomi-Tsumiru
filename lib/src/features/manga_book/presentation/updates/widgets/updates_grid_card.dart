@@ -16,10 +16,12 @@ import '../../../../../routes/router_config.dart';
 import '../../../../../utils/extensions/custom_extensions.dart';
 import '../../../../../widgets/hover_tap_target.dart';
 import '../../../../../widgets/manga_cover/grid/manga_cover_grid_tile.dart';
+import '../../../../library/presentation/library/controller/library_manga_list.dart';
 import '../../../domain/chapter/chapter_model.dart';
 import '../../../domain/manga/manga_model.dart';
 import '../../../domain/updates/updates_grouping.dart';
 import '../../manga_details/widgets/chapter_context_menu.dart';
+import '../../reader/guided/dual_screen_controller.dart';
 import 'updates_row_actions.dart';
 
 class UpdatesGridCard extends HookConsumerWidget {
@@ -90,11 +92,27 @@ class UpdatesGridCard extends HookConsumerWidget {
       await refreshManga();
     }
 
-    return GestureDetector(
-      onSecondaryTapDown: desktop
-          ? (details) => openMenuAt(details.globalPosition)
-          : null,
-      child: MouseRegion(
+    return Focus(
+      canRequestFocus: false,
+      onFocusChange: (focused) {
+        if (focused &&
+            FocusManager.instance.highlightMode ==
+                FocusHighlightMode.traditional) {
+          final fullManga = ref
+              .read(libraryMangaListProvider)
+              .value
+              ?.where((m) => m.id == manga.id)
+              .firstOrNull;
+          if (fullManga != null) {
+            DualScreenService.instance.reportFocusedManga(fullManga);
+          }
+        }
+      },
+      child: GestureDetector(
+        onSecondaryTapDown: desktop
+            ? (details) => openMenuAt(details.globalPosition)
+            : null,
+        child: MouseRegion(
         onEnter: (_) => hovered.value = true,
         onExit: (_) => hovered.value = false,
         child: Stack(
@@ -215,6 +233,7 @@ class UpdatesGridCard extends HookConsumerWidget {
           ],
         ),
       ),
+    ),
     );
   }
 }

@@ -139,7 +139,9 @@ class MultiChaptersActionsBottomAppBar extends HookConsumerWidget {
               : () => queueServerDownload(
                   context: context,
                   ref: ref,
-                  chapterIds: selectedChapterList,
+                  chapterIds: [
+                    for (final c in chaptersInReadingOrder(selected)) c.id,
+                  ],
                   refresh: refresh,
                 ),
         ),

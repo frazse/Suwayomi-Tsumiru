@@ -97,7 +97,9 @@ class ChapterSelectionHeader extends ConsumerWidget {
         onTap: () => queueServerDownload(
           context: context,
           ref: ref,
-          chapterIds: [for (final c in selected) c.id],
+          chapterIds: [
+            for (final c in chaptersInReadingOrder(selected)) c.id,
+          ],
           refresh: refresh,
         ),
       ),

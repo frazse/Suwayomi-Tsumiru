@@ -58,6 +58,7 @@ class BigScreenMangaDetails extends HookConsumerWidget {
     required this.onRefresh,
     required this.onDescriptionRefresh,
     required this.onMigrate,
+    this.hideChaptersPane = false,
   });
   final SeriesInfoExpansion expansion;
   final MangaDto manga;
@@ -68,6 +69,7 @@ class BigScreenMangaDetails extends HookConsumerWidget {
   final AsyncValueSetter<bool> onRefresh;
   final ValueNotifier<Map<int, ChapterDto>> selectedChapters;
   final AsyncValue<List<MangaChapterListEntry>?> chapterList;
+  final bool hideChaptersPane;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final listMode = ref.watch(mangaChapterListModeProvider(mangaId: mangaId));
@@ -212,10 +214,11 @@ class BigScreenMangaDetails extends HookConsumerWidget {
               ),
             ),
           ),
-          const VerticalDivider(width: 0),
-          Expanded(
-            flex: wide ? 50 : (desktop ? 45 : 1),
-            child: chapterList.showUiWhenData(context, (data) {
+          if (!hideChaptersPane) ...[
+            const VerticalDivider(width: 0),
+            Expanded(
+              flex: wide ? 50 : (desktop ? 45 : 1),
+              child: chapterList.showUiWhenData(context, (data) {
               if (data.isNotBlank) {
                 final ordered = [
                   for (final e in chapterEntries!)
@@ -413,7 +416,8 @@ class BigScreenMangaDetails extends HookConsumerWidget {
                 );
               }
             }, refresh: () => onRefresh(false)),
-          ),
+            ),
+          ],
         ],
       ),
     );

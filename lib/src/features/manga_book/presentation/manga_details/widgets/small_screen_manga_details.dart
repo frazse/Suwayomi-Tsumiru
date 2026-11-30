@@ -37,6 +37,7 @@ class SmallScreenMangaDetails extends ConsumerWidget {
     required this.onMigrate,
     required this.onListRefresh,
     required this.showResumeFab,
+    this.hideChaptersPane = false,
   });
   final int mangaId;
   final bool showResumeFab;
@@ -47,6 +48,7 @@ class SmallScreenMangaDetails extends ConsumerWidget {
   final AsyncValueSetter<bool> onListRefresh;
   final AsyncValueSetter<bool> onDescriptionRefresh;
   final AsyncCallback onMigrate;
+  final bool hideChaptersPane;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final chapterEntries = chapterList.value;
@@ -78,17 +80,18 @@ class SmallScreenMangaDetails extends ConsumerWidget {
               SliverToBoxAdapter(
                 child: RecommendsRow(mangaId: mangaId, mangaTitle: manga.title),
               ),
-            SliverToBoxAdapter(
-              child: ListTile(
-                contentPadding: const EdgeInsetsDirectional.only(
-                  start: 16,
-                  end: 24,
-                ).onDesktopPageLine(context),
-                title: Text(context.l10n.noOfChapters(chapterCount)),
-                trailing: ChapterListModeToggle(mangaId: mangaId),
+            if (!hideChaptersPane) ...[
+              SliverToBoxAdapter(
+                child: ListTile(
+                  contentPadding: const EdgeInsetsDirectional.only(
+                    start: 16,
+                    end: 24,
+                  ).onDesktopPageLine(context),
+                  title: Text(context.l10n.noOfChapters(chapterCount)),
+                  trailing: ChapterListModeToggle(mangaId: mangaId),
+                ),
               ),
-            ),
-            chapterList.showUiWhenData(
+              chapterList.showUiWhenData(
               context,
               (data) {
                 if (data.isNotBlank) {
@@ -177,7 +180,8 @@ class SmallScreenMangaDetails extends ConsumerWidget {
               wrapper: (child) => SliverToBoxAdapter(
                 child: SizedBox(height: context.height * .5, child: child),
               ),
-            ),
+              ),
+            ],
             SliverToBoxAdapter(
               child: SizedBox(
                 height: !context.usesDesktopShell || showResumeFab ? 96 : 16,

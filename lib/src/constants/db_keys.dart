@@ -82,6 +82,12 @@ enum DBKeys {
   updatesFilterBookmarked(null),
   updatesGroupingMode(null),
   updatesDisplayMode(null),
+  catchUpSortMode('fewestNew'),
+  catchUpExcludedCategories(<String>[]),
+  catchUpCategoryDefaultsApplied(false),
+  scanlatorAutoReadLog('[]'),
+  scanlatorAutoReadUndoneIds(<String>[]),
+  scanlatorAutoReadWatermark(0),
   upcomingView(null),
   upcomingShowPastReleases(true),
   historyFilterUnfinishedSeries(null),
@@ -258,7 +264,18 @@ enum DBKeys {
   colorFilterValue(0),
   colorFilterBlendMode(ColorFilterBlendMode.defaultBlend),
   grayscale(false),
-  invertedColors(false);
+  invertedColors(false),
+  guidedReading(false),
+  guidedPanelDirection(GuidedPanelDirection.rightToLeft),
+  guidedPanelZoomPercent(95),
+  guidedIndicatorStyle('border'),
+  guidedIndicatorDimOpacity(45),
+  guidedIndicatorBorderThickness('medium'),
+  guidedIndicatorColor('theme'),
+  dualScreenReader(true),
+  panelServerUrl(''),
+  pageUpscalerMode('off'),
+  gamepadButtonPrompts('auto');
 
   const DBKeys(this.initial);
 

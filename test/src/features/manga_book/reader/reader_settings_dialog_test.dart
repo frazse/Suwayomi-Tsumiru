@@ -122,4 +122,23 @@ void main() {
     expect(find.byType(ReaderSettingsDialog), findsNothing);
     expect(visibility.value, true);
   });
+
+  testWidgets('Guided tab shows guided settings with live preview', (
+    tester,
+  ) async {
+    await pumpHost(tester);
+    await openSheet(tester);
+
+    await tester.tap(find.text('Guided'));
+    await tester.pumpAndSettle();
+
+    expect(visibility.value, false);
+    expect(find.text('Panel zoom'), findsOneWidget);
+    expect(find.text('Top screen panel indicator'), findsOneWidget);
+
+    await tester.tapAt(const Offset(400, 40));
+    await tester.pumpAndSettle();
+    expect(find.byType(ReaderSettingsDialog), findsNothing);
+    expect(visibility.value, true);
+  });
 }

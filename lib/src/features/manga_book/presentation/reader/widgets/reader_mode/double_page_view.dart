@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../../../constants/enum.dart';
 import '../../../../../../widgets/custom_circular_progress_indicator.dart';
 import '../../../../../../widgets/server_image.dart';
+import '../../upscaler/upscaled_page_image.dart';
 import 'paged_spread_mapping.dart';
 
 /// Logical-pixel dead space between paired pages or around a wide page.
@@ -161,7 +162,10 @@ class _SpreadImage extends StatefulWidget {
 
 class _SpreadImageState extends State<_SpreadImage> {
   ImageStream? _stream;
-  late final ImageStreamListener _listener = ImageStreamListener(_onImage);
+  late final ImageStreamListener _listener = ImageStreamListener(
+    _onImage,
+    onError: (_, _) {},
+  );
   bool _isWide = false;
 
   @override
@@ -224,7 +228,7 @@ class _SpreadImageState extends State<_SpreadImage> {
           child: Align(
             alignment: alignment,
             widthFactor: 0.5,
-            child: Image(image: widget.imageProvider),
+            child: UpscaledPageImage(image: widget.imageProvider),
           ),
         ),
       );
@@ -239,9 +243,9 @@ class _SpreadImageState extends State<_SpreadImage> {
             maxWidth: double.infinity,
             maxHeight: double.infinity,
             alignment: widget.alignment,
-            child: Image(image: widget.imageProvider),
+            child: UpscaledPageImage(image: widget.imageProvider),
           )
-        : Image(
+        : UpscaledPageImage(
             image: widget.imageProvider,
             fit: widget.fit,
             alignment: widget.alignment,

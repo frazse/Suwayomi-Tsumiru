@@ -16,14 +16,15 @@ import '../../controller/reader_preview_channel.dart';
 import '../../controller/reader_settings_model.dart';
 import 'tabs/custom_filter_tab.dart';
 import 'tabs/general_tab.dart';
+import 'tabs/guided_mode_tab.dart';
 import 'tabs/reading_mode_tab.dart';
 
 part 'reader_settings_dialog.g.dart';
 
 typedef ReaderSettingsPreviewState = ({Color scrim, bool chromeHidden});
 
-/// Live-preview state driven by the sheet's tab: the Custom-filter tab clears
-/// the scrim and hides the chrome so the page shows.
+/// Live-preview state driven by the sheet's tab: the Custom-filter and Guided
+/// tabs clear the scrim and hide the chrome so the page shows live.
 @riverpod
 class ReaderSettingsPreview extends _$ReaderSettingsPreview {
   static const ReaderSettingsPreviewState _shown =
@@ -34,7 +35,8 @@ class ReaderSettingsPreview extends _$ReaderSettingsPreview {
   @override
   ReaderSettingsPreviewState build() => _shown;
 
-  void onTabChanged(int index) => state = index == 2 ? _pageVisible : _shown;
+  void onTabChanged(int index) =>
+      state = (index == 2 || index == 3) ? _pageVisible : _shown;
 }
 
 /// Keep the modal barrier blocking gestures even when its colour is transparent.
@@ -126,7 +128,7 @@ class ReaderSettingsDialog extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final tabController = useTabController(initialLength: 3);
+    final tabController = useTabController(initialLength: 4);
     useEffect(() {
       void onTab() => ref
           .read(readerSettingsPreviewProvider.notifier)
@@ -161,10 +163,13 @@ class ReaderSettingsDialog extends HookConsumerWidget {
             ),
             TabBar(
               controller: tabController,
+              isScrollable: true,
+              tabAlignment: TabAlignment.center,
               tabs: [
                 Tab(text: context.l10n.readerMode),
                 Tab(text: context.l10n.general),
                 Tab(text: context.l10n.customFilter),
+                const Tab(text: 'Guided'),
               ],
             ),
             Expanded(
@@ -177,6 +182,7 @@ class ReaderSettingsDialog extends HookConsumerWidget {
                   ),
                   GeneralTab(mangaId: mangaId),
                   CustomFilterTab(mangaId: mangaId),
+                  GuidedModeTab(mangaId: mangaId),
                 ],
               ),
             ),

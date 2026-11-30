@@ -58,12 +58,21 @@ class CroppedImageProvider extends ImageProvider<CroppedImageProvider> {
     CroppedImageProvider key,
     ImageDecoderCallback decode,
   ) {
-    return OneFrameImageStreamCompleter(
+    final completer = OneFrameImageStreamCompleter(
       key._load(decode),
       informationCollector: () => <DiagnosticsNode>[
         ErrorDescription('Crop source: ${key.cacheKey}'),
       ],
     );
+    // Evict failed loads from Flutter's ImageCache so a transient HTTP/IO
+    // failure does not permanently poison subsequent renders or reloads.
+    completer.addEphemeralErrorListener((_, _) {
+      PaintingBinding.instance.imageCache.evict(key);
+      scheduleMicrotask(() {
+        PaintingBinding.instance.imageCache.evict(key);
+      });
+    });
+    return completer;
   }
 
   Future<ImageInfo> _load(ImageDecoderCallback decode) async {
@@ -83,7 +92,11 @@ class CroppedImageProvider extends ImageProvider<CroppedImageProvider> {
 
   Future<Uint8List> _fetchBytes() async {
     if (localPath != null) {
-      return normalizeAvifBytes(await File(localPath!).readAsBytes());
+      final raw = await File(localPath!).readAsBytes();
+      if (raw.isEmpty) {
+        throw StateError('Empty image file: $localPath');
+      }
+      return normalizeAvifBytes(raw);
     }
     final manager = cacheManager ?? createServerPageCacheManager();
     final file = await manager.getSingleFile(
@@ -91,7 +104,14 @@ class CroppedImageProvider extends ImageProvider<CroppedImageProvider> {
       key: cacheKey,
       headers: headers ?? const <String, String>{},
     );
-    return normalizeAvifBytes(await file.readAsBytes());
+    final raw = await file.readAsBytes();
+    if (raw.isEmpty) {
+      try {
+        await manager.removeFile(cacheKey);
+      } catch (_) {}
+      throw StateError('Empty cached image for $cacheKey');
+    }
+    return normalizeAvifBytes(raw);
   }
 
   Future<ui.Image> _decodeRgba(CroppedImageData data) async {

@@ -391,6 +391,24 @@ abstract final class ReaderSettings {
     global: invertedColorsProvider,
     fallback: DBKeys.invertedColors.initial as bool,
   );
+
+  static final guidedReading = ReaderSetting<bool>(
+    scope: ReaderSettingScope.global,
+    global: guidedReadingProvider,
+    fallback: DBKeys.guidedReading.initial as bool,
+  );
+
+  static final guidedPanelDirection = ReaderSetting<GuidedPanelDirection>(
+    scope: ReaderSettingScope.global,
+    global: guidedPanelDirectionKeyProvider,
+    fallback: DBKeys.guidedPanelDirection.initial as GuidedPanelDirection,
+  );
+
+  static final dualScreenReader = ReaderSetting<bool>(
+    scope: ReaderSettingScope.global,
+    global: dualScreenReaderProvider,
+    fallback: DBKeys.dualScreenReader.initial as bool,
+  );
 }
 
 @freezed
@@ -455,6 +473,10 @@ abstract class ReaderSettingsState with _$ReaderSettingsState {
     required ColorFilterBlendMode colorFilterBlendMode,
     required bool grayscale,
     required bool invertedColors,
+    @Default(false) bool guidedReading,
+    @Default(GuidedPanelDirection.rightToLeft)
+    GuidedPanelDirection guidedPanelDirection,
+    @Default(true) bool dualScreenReader,
   }) = _ReaderSettingsState;
 }
 
@@ -514,6 +536,9 @@ class ReaderSettingsModel extends _$ReaderSettingsModel {
   late ColorFilterBlendModeKey _colorFilterBlendMode;
   late Grayscale _grayscale;
   late InvertedColors _invertedColors;
+  late GuidedReading _guidedReading;
+  late GuidedPanelDirectionKey _guidedPanelDirection;
+  late DualScreenReader _dualScreenReader;
   // Globals of the per-series fields, for the "For this series" OFF path.
   late ReaderModeKey _readerModeKey;
   late ReaderNavigationLayoutKey _navigationLayoutKey;
@@ -583,6 +608,9 @@ class ReaderSettingsModel extends _$ReaderSettingsModel {
     _colorFilterBlendMode = ref.read(colorFilterBlendModeKeyProvider.notifier);
     _grayscale = ref.read(grayscaleProvider.notifier);
     _invertedColors = ref.read(invertedColorsProvider.notifier);
+    _guidedReading = ref.read(guidedReadingProvider.notifier);
+    _guidedPanelDirection = ref.read(guidedPanelDirectionKeyProvider.notifier);
+    _dualScreenReader = ref.read(dualScreenReaderProvider.notifier);
     _readerModeKey = ref.read(readerModeKeyProvider.notifier);
     _navigationLayoutKey = ref.read(readerNavigationLayoutKeyProvider.notifier);
     _readerOrientationKey = ref.read(readerOrientationKeyProvider.notifier);
@@ -683,6 +711,10 @@ class ReaderSettingsModel extends _$ReaderSettingsModel {
           ReaderSettings.colorFilterBlendMode.resolveWith(ref, null),
       grayscale: ReaderSettings.grayscale.resolveWith(ref, null),
       invertedColors: ReaderSettings.invertedColors.resolveWith(ref, null),
+      guidedReading: ReaderSettings.guidedReading.resolveWith(ref, null),
+      guidedPanelDirection:
+          ReaderSettings.guidedPanelDirection.resolveWith(ref, null),
+      dualScreenReader: ReaderSettings.dualScreenReader.resolveWith(ref, null),
     );
   }
 
@@ -811,6 +843,13 @@ class ReaderSettingsModel extends _$ReaderSettingsModel {
   void setGrayscale(bool value) => _grayscale.update(value);
 
   void setInvertedColors(bool value) => _invertedColors.update(value);
+
+  void setGuidedReading(bool value) => _guidedReading.update(value);
+
+  void setGuidedPanelDirection(GuidedPanelDirection value) =>
+      _guidedPanelDirection.update(value);
+
+  void setDualScreenReader(bool value) => _dualScreenReader.update(value);
 
   // With perSeries=false, remove the override and update the app-wide default.
 

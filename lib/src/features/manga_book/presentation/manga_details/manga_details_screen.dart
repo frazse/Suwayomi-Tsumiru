@@ -4,6 +4,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
+import 'dart:async';
 import 'dart:math';
 
 import 'package:fluentui_system_icons/fluentui_system_icons.dart';
@@ -15,6 +16,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../../../constants/app_sizes.dart';
+import '../../../../constants/db_keys.dart';
 import '../../../../routes/router_config.dart';
 import '../../../../utils/extensions/custom_extensions.dart';
 import '../../../../utils/launch_url_in_web.dart';
@@ -26,16 +28,24 @@ import '../../../../widgets/desktop/desktop_page_frame.dart';
 import '../../../../widgets/desktop/desktop_top_bar.dart';
 import '../../../../widgets/emoticons.dart';
 import '../../../../widgets/shell/detail_navigation_shell_screen.dart';
+import '../../../hotkeys/presentation/gamepad_button_badge.dart';
+import '../../../hotkeys/presentation/gamepad_navigation.dart';
 import '../../../library/presentation/category/controller/edit_category_controller.dart';
 import '../../../library/presentation/library/controller/library_controller.dart';
 import '../../../library/presentation/library/controller/library_manga_list.dart';
 import '../../../migration/presentation/screens/migration_window.dart';
+import '../../../offline/data/offline_download_providers.dart';
+import '../../../offline/data/offline_repository.dart';
+import '../../../offline/data/offline_types.dart';
 import '../../../offline/data/server_reachability.dart';
 import '../../../offline/presentation/server_unreachable_banner.dart';
 import '../../../settings/presentation/appearance/widgets/show_recommendations/show_recommendations_tile.dart';
+import '../../../settings/presentation/reader/widgets/reader_paged_prefs/reader_paged_prefs.dart';
 import '../../domain/chapter/chapter_model.dart';
 import '../../domain/manga/manga_model.dart';
+import '../../widgets/chapter_actions/chapter_bulk_actions.dart';
 import '../../widgets/chapter_actions/multi_chapters_actions_bottom_app_bar.dart';
+import '../reader/guided/dual_screen_controller.dart';
 import 'controller/manga_details_controller.dart';
 import 'manga_notes_screen.dart';
 import 'server_web_url.dart';
@@ -78,8 +88,283 @@ class MangaDetailsScreen extends HookConsumerWidget {
     final selecting = selectedChapters.value.isNotEmpty;
     final offline = ref.watch(serverUnreachableProvider);
     final twoColumn = context.windowSizeClass >= WindowSizeClass.expanded;
+    final dualScreenEnabled = ref.watch(dualScreenReaderProvider).ifNull(true);
+    final dualScreenShowing = useValueListenable(
+      DualScreenService.instance.activePresentation,
+    );
+    final showGamepadPrompts = ref.watch(gamepadPromptsVisibleProvider);
+    final chaptersOnSecondScreen = dualScreenEnabled && dualScreenShowing;
     final showResumeFab =
-        !twoColumn && firstUnreadChapter != null && !selecting;
+        (!twoColumn || chaptersOnSecondScreen) &&
+        firstUnreadChapter != null &&
+        !selecting;
+
+    useGamepadScreenBinding(
+      ref,
+      onPrimaryAction: firstUnreadChapter != null
+          ? () => ReaderRoute(
+              mangaId: firstUnreadChapter.mangaId,
+              chapterId: firstUnreadChapter.id,
+              showReaderLayoutAnimation: true,
+            ).push(context)
+          : null,
+      onSecondaryAction: () => showModalBottomSheet(
+        context: context,
+        shape: RoundedRectangleBorder(
+          borderRadius: KBorderRadius.rT16.radius,
+        ),
+        clipBehavior: Clip.hardEdge,
+        builder: (_) => MangaChapterOrganizer(mangaId: mangaId),
+        sheetAnimationStyle: context.motionStyle,
+      ),
+    );
+
+    // Activate Details mode on the AYN Thor bottom screen while MangaDetailsScreen is mounted.
+    useEffect(() {
+      if (!dualScreenEnabled) return null;
+      unawaited(DualScreenService.instance.activate());
+      DualScreenService.instance.enterDetailsMode();
+      final cb = DualScreenCallbacks(
+        onOpenChapter: (mId, chId) {
+          if (!context.mounted) return;
+          final location = ReaderRoute(
+            mangaId: mId,
+            chapterId: chId,
+            showReaderLayoutAnimation: true,
+          ).location;
+          unawaited(ref.read(routerConfigProvider).push(location));
+        },
+        onDetailsFilterChanged: (mode) {
+          if (!context.mounted) return;
+          if (mode == 'unread') {
+            ref.read(mangaChapterFilterUnreadProvider.notifier).update(true);
+            ref
+                .read(mangaChapterFilterDownloadedProvider.notifier)
+                .update(null);
+          } else if (mode == 'downloaded') {
+            ref.read(mangaChapterFilterUnreadProvider.notifier).update(null);
+            ref
+                .read(mangaChapterFilterDownloadedProvider.notifier)
+                .update(true);
+          } else {
+            ref.read(mangaChapterFilterUnreadProvider.notifier).update(null);
+            ref
+                .read(mangaChapterFilterDownloadedProvider.notifier)
+                .update(null);
+          }
+        },
+        onDetailsToggleSort: () {
+          if (!context.mounted) return;
+          final currentAsc =
+              ref.read(
+                mangaChapterSortDirectionPreferenceProvider(mangaId: mangaId),
+              ) ??
+              DBKeys.chapterSortDirection.initial;
+          unawaited(
+            ref
+                .read(
+                  mangaChapterSortDirectionPreferenceProvider(
+                    mangaId: mangaId,
+                  ).notifier,
+                )
+                .update(!currentAsc),
+          );
+        },
+        onDetailsChapterAction: (targetMangaId, action, chapterIds) {
+          if (!context.mounted || targetMangaId != mangaId) return;
+          if (chapterIds.isEmpty) return;
+          final allList =
+              ref.read(chapterListProvider).value ?? const <ChapterDto>[];
+          final filteredList =
+              ref.read(chapterListFilteredProvider).value ??
+              const <ChapterDto>[];
+          final byId = <int, ChapterDto>{
+            for (final c in allList) c.id: c,
+            for (final c in filteredList) c.id: c,
+          };
+          final targets = [for (final id in chapterIds) ?byId[id]];
+          if (targets.isEmpty) return;
+
+          Future<void> refreshAfter(bool _) async {
+            if (!context.mounted) return;
+            await ref.read(chapterListProvider.notifier).refresh(false);
+          }
+
+          unawaited(() async {
+            switch (action) {
+              case 'markRead':
+                await markChaptersRead(
+                  context: context,
+                  ref: ref,
+                  chapters: targets,
+                  isRead: true,
+                  refresh: refreshAfter,
+                );
+              case 'markUnread':
+                await markChaptersRead(
+                  context: context,
+                  ref: ref,
+                  chapters: targets,
+                  isRead: false,
+                  refresh: refreshAfter,
+                );
+              case 'markPreviousRead':
+                await markPreviousAsRead(
+                  context: context,
+                  ref: ref,
+                  bulkList: allList.isNotEmpty ? allList : filteredList,
+                  anchor: targets.first,
+                  refresh: refreshAfter,
+                );
+              case 'bookmark':
+                await setChaptersBookmark(
+                  ref: ref,
+                  chapters: targets,
+                  isBookmarked: true,
+                  refresh: refreshAfter,
+                );
+              case 'unbookmark':
+                await setChaptersBookmark(
+                  ref: ref,
+                  chapters: targets,
+                  isBookmarked: false,
+                  refresh: refreshAfter,
+                );
+              case 'download':
+                if (!canDownloadChapters(ref)) return;
+                await queueServerDownload(
+                  context: context,
+                  ref: ref,
+                  chapterIds: [
+                    for (final c in chaptersInReadingOrder(targets)) c.id,
+                  ],
+                  refresh: refreshAfter,
+                );
+              case 'delete':
+                final deleted = await deleteChaptersFromServerWithConfirm(
+                  context: context,
+                  ref: ref,
+                  chapters: targets,
+                  requireConfirm: false,
+                );
+                if (deleted) await refreshAfter(true);
+              case 'keepOffline':
+                if (!canDownloadChapters(ref)) return;
+                await keepChaptersOffline(
+                  context: context,
+                  ref: ref,
+                  chapters: targets,
+                  refresh: refreshAfter,
+                );
+              case 'removeOffline':
+                for (final c in targets) {
+                  await removeChapterFromDevice(ref, c.id);
+                }
+                await refreshAfter(true);
+            }
+          }());
+        },
+      );
+      DualScreenService.instance.attachCallbacks(cb);
+      return () {
+        DualScreenService.instance.detachCallbacks(cb);
+        DualScreenService.instance.exitDetailsMode();
+      };
+    }, [dualScreenEnabled, mangaId]);
+
+    final allChaptersRaw = ref.watch(chapterListProvider).value;
+    final filterUnread = ref.watch(mangaChapterFilterUnreadProvider);
+    final filterDownloaded = ref.watch(mangaChapterFilterDownloadedProvider);
+    final offlineEnabled = ref.watch(offlineEnabledProvider);
+    final canDownload = canDownloadChapters(ref);
+    final cs = Theme.of(context).colorScheme;
+    final bgArgb = cs.surface.toARGB32();
+    final surfaceArgb = cs.surfaceContainerHighest.toARGB32();
+    final textArgb = cs.onSurface.toARGB32();
+    final accentArgb = cs.primary.toARGB32();
+    final resumeText = context.l10n.resume;
+    final startText = context.l10n.start;
+
+    useEffect(
+      () {
+        if (!dualScreenEnabled || !dualScreenShowing) return null;
+        final m = manga.value;
+        final chapters = filteredChapterList.value ?? const <ChapterDto>[];
+        final totalCount = allChaptersRaw?.length ?? chapters.length;
+        final unreadCount =
+            allChaptersRaw
+                ?.where((c) => !c.user.isRead.ifNull())
+                .length ??
+            chapters.where((c) => !c.user.isRead.ifNull()).length;
+        final filterMode = filterUnread == true
+            ? 'unread'
+            : (filterDownloaded == true ? 'downloaded' : 'all');
+        final resumeCh = firstUnreadChapter;
+        final hasProgress =
+            m?.user.lastReadChapter?.hasReadingProgress == true;
+        final resumeLabel = resumeCh == null
+            ? null
+            : '${hasProgress ? resumeText : startText} ${resumeCh.name}';
+
+        final entries = <DualScreenChapterEntry>[
+          for (final ch in chapters)
+            DualScreenChapterEntry(
+              id: ch.id,
+              name: ch.name,
+              scanlator: ch.scanlator,
+              isRead: ch.user.isRead.ifNull(),
+              isBookmarked: ch.user.isBookmarked.ifNull(),
+              isDownloaded: ch.user.isDownloaded.ifNull(),
+              isOnDevice:
+                  offlineEnabled &&
+                  ref.read(offlineChapterStateProvider(ch.id)).value ==
+                      OfflineDeviceState.downloaded,
+              lastPageRead: ch.user.lastPageRead.ifNull(),
+              pageCount: ch.pageCount.ifNull(),
+              isCurrent: resumeCh?.id == ch.id,
+            ),
+        ];
+
+        unawaited(
+          DualScreenService.instance.updateDetailsState(
+            mangaId: mangaId,
+            mangaTitle: m?.title ?? '',
+            totalCount: totalCount,
+            unreadCount: unreadCount,
+            resumeChapterId: resumeCh?.id,
+            resumeLabel: resumeLabel,
+            filterMode: filterMode,
+            offlineEnabled: offlineEnabled,
+            canDownload: canDownload,
+            showGamepadPrompts: showGamepadPrompts,
+            chapters: entries,
+            backgroundColorArgb: bgArgb,
+            surfaceColorArgb: surfaceArgb,
+            textColorArgb: textArgb,
+            accentColorArgb: accentArgb,
+          ),
+        );
+        return null;
+      },
+      [
+        dualScreenEnabled,
+        dualScreenShowing,
+        showGamepadPrompts,
+        mangaId,
+        manga.value?.title,
+        allChaptersRaw,
+        filteredChapterList.value,
+        firstUnreadChapter?.id,
+        filterUnread,
+        filterDownloaded,
+        offlineEnabled,
+        canDownload,
+        bgArgb,
+        surfaceArgb,
+        textArgb,
+        accentArgb,
+      ],
+    );
 
     // Focus the page scope during selection so Esc clears selection before global Back.
     final pageScope = useMemoized(FocusScopeNode.new);
@@ -312,19 +597,22 @@ class MangaDetailsScreen extends HookConsumerWidget {
                 onPressed: () => shareSeries(context, data!),
               ),
             if (!twoColumn)
-              IconButton(
-                onPressed: () {
-                  showModalBottomSheet(
-                    context: context,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: KBorderRadius.rT16.radius,
-                    ),
-                    clipBehavior: Clip.hardEdge,
-                    builder: (_) => MangaChapterOrganizer(mangaId: mangaId),
-                    sheetAnimationStyle: context.motionStyle,
-                  );
-                },
-                icon: const Icon(FluentIcons.filter_24_regular),
+              GamepadIconPrompt(
+                button: GamepadButton.y,
+                child: IconButton(
+                  onPressed: () {
+                    showModalBottomSheet(
+                      context: context,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: KBorderRadius.rT16.radius,
+                      ),
+                      clipBehavior: Clip.hardEdge,
+                      builder: (_) => MangaChapterOrganizer(mangaId: mangaId),
+                      sheetAnimationStyle: context.motionStyle,
+                    );
+                  },
+                  icon: const Icon(FluentIcons.filter_24_regular),
+                ),
               ),
             if (!twoColumn)
               PopupMenuButton(
@@ -408,7 +696,8 @@ class MangaDetailsScreen extends HookConsumerWidget {
             node: pageScope,
             onKeyEvent: (node, event) {
               if (event is KeyDownEvent &&
-                  event.logicalKey == LogicalKeyboardKey.escape &&
+                  (event.logicalKey == LogicalKeyboardKey.escape ||
+                      event.logicalKey == LogicalKeyboardKey.gameButtonB) &&
                   selectedChapters.value.isNotEmpty) {
                 selectedChapters.value = {};
                 return KeyEventResult.handled;
@@ -480,10 +769,21 @@ class MangaDetailsScreen extends HookConsumerWidget {
               endDrawerEnableOpenDragGesture: false,
               floatingActionButton: showResumeFab
                   ? BrandFab(
-                      label: Text(
-                        data?.user.lastReadChapter?.hasReadingProgress == true
-                            ? context.l10n.resume
-                            : context.l10n.start,
+                      label: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            data?.user.lastReadChapter?.hasReadingProgress ==
+                                    true
+                                ? context.l10n.resume
+                                : context.l10n.start,
+                          ),
+                          const GamepadButtonBadge(
+                            GamepadButton.x,
+                            onAccent: true,
+                            margin: EdgeInsets.only(left: 8),
+                          ),
+                        ],
                       ),
                       icon: const Icon(FluentIcons.play_24_regular),
                       onPressed: () {
@@ -525,6 +825,8 @@ class MangaDetailsScreen extends HookConsumerWidget {
                                         ),
                                         onListRefresh: chapterListRefresh,
                                         selectedChapters: selectedChapters,
+                                        hideChaptersPane:
+                                            chaptersOnSecondScreen,
                                       )
                                     : SmallScreenMangaDetails(
                                         showResumeFab: showResumeFab,
@@ -540,6 +842,8 @@ class MangaDetailsScreen extends HookConsumerWidget {
                                         ),
                                         onListRefresh: chapterListRefresh,
                                         selectedChapters: selectedChapters,
+                                        hideChaptersPane:
+                                            chaptersOnSecondScreen,
                                       )
                               : Emoticons(
                                   title: context.l10n.noMangaFound,

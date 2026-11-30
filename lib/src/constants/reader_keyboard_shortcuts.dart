@@ -33,6 +33,8 @@ class LastPageIntent extends Intent {}
 
 class ToggleOffsetDoublePagesIntent extends Intent {}
 
+class ToggleGuidedModeIntent extends Intent {}
+
 ShortcutManager readerShortcutManager(Axis scrollDirection,
         {bool isRtl = false, bool autoScrollSupported = false}) =>
     ShortcutManager(
@@ -95,5 +97,24 @@ ShortcutManager readerShortcutManager(Axis scrollDirection,
         const SingleActivator(LogicalKeyboardKey.keyO):
             ToggleOffsetDoublePagesIntent(),
         const SingleActivator(LogicalKeyboardKey.escape): HideQuickOpenIntent(),
+        // Handheld gamepad buttons (e.g. AYN Thor D-Pad, A/B/X/Y, L1/R1/L2/R2, Start/Select).
+        const SingleActivator(LogicalKeyboardKey.gameButtonA):
+            NextScrollIntent(),
+        const SingleActivator(LogicalKeyboardKey.gameButtonX):
+            ToggleGuidedModeIntent(),
+        const SingleActivator(LogicalKeyboardKey.gameButtonSelect):
+            ToggleGuidedModeIntent(),
+        const SingleActivator(LogicalKeyboardKey.gameButtonY):
+            HideQuickOpenIntent(),
+        const SingleActivator(LogicalKeyboardKey.gameButtonStart):
+            HideQuickOpenIntent(),
+        const SingleActivator(LogicalKeyboardKey.gameButtonLeft1):
+            isRtl ? NextScrollIntent() : PreviousScrollIntent(),
+        const SingleActivator(LogicalKeyboardKey.gameButtonRight1):
+            isRtl ? PreviousScrollIntent() : NextScrollIntent(),
+        const SingleActivator(LogicalKeyboardKey.gameButtonLeft2):
+            PreviousChapterIntent(),
+        const SingleActivator(LogicalKeyboardKey.gameButtonRight2):
+            NextChapterIntent(),
       },
     );

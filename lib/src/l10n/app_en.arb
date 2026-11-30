@@ -4582,5 +4582,12 @@
         "type": "String"
       }
     }
-  }
+  },
+  "guidedReading": "Guided reading (panel by panel)",
+  "guidedReadingSubtitle": "Step through each panel on the main screen while changing pages left to right",
+  "guidedPanelDirection": "Panel reading order on page",
+  "guidedPanelDirectionRTL": "Right to left",
+  "guidedPanelDirectionLTR": "Left to right",
+  "dualScreenReader": "Dual-screen page overview",
+  "dualScreenReaderSubtitle": "Show the full page on the secondary bottom screen (e.g. AYN Thor)"
 }
