@@ -1,0 +1,30 @@
+services:
+  tsumiru-panel-server:
+    build: .
+    container_name: tsumiru-panel-server
+    restart: unless-stopped
+    ports:
+      - "4568:4568"
+    environment:
+      # Point this at your Suwayomi Server so the sidecar can fetch pages over localhost/LAN.
+      # If Suwayomi runs on the host machine, use http://host.docker.internal:4567 (or network_mode: host).
+      SUWAYOMI_URL: "http://host.docker.internal:4567"
+      # Optional Suwayomi authentication:
+      # SUWAYOMI_AUTH_USER: ""
+      # SUWAYOMI_AUTH_PASS: ""
+      # SUWAYOMI_BEARER_TOKEN: ""
+      # Tuned for Intel Core i5-13500 P-cores (6 physical P-cores):
+      TORCH_NUM_THREADS: "6"
+      # Set > 0 (e.g. "600") to unload model from RAM after idle seconds.
+      MODEL_IDLE_UNLOAD_SECONDS: "0"
+      PRELOAD_MODEL: "true"
+      PANEL_THRESHOLD: "0.22"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - panel_hf_cache:/data/hf
+      - panel_sqlite_cache:/data/cache
+
+volumes:
+  panel_hf_cache:
+  panel_sqlite_cache:
