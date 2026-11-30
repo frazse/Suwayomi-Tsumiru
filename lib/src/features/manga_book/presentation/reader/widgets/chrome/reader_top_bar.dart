@@ -23,6 +23,7 @@ import '../../../../domain/manga/manga_model.dart';
 import '../../../manga_details/server_web_url.dart';
 import '../../../manga_details/widgets/chapter_context_menu.dart';
 import '../../utils/koreader_progress_actions.dart';
+import 'chrome_extents.dart';
 import 'reader_bookmark_button.dart';
 
 /// Measure this bar together with ReaderUtilsBar so expanded controls are included in the top inset.
@@ -51,14 +52,15 @@ class ReaderTopBar extends ConsumerWidget {
         koSyncOnline(ref) &&
         ref.watch(koSyncStatusProvider).value?.isLoggedIn == true;
     final link = chapter.realUrl.isNotBlank ? chapter.realUrl : chapter.url;
-    final serverMangaUrl = serverMangaWebUrl(ref, manga.id);
     final systemTopInset = MediaQuery.viewPaddingOf(context).top;
 
     return Material(
       color: readerNavSurface(context.theme.colorScheme),
       elevation: 0,
       child: Padding(
-        padding: EdgeInsets.only(top: systemTopInset),
+        padding:
+            EdgeInsets.only(top: systemTopInset) +
+            readerChromeSideInsets(context),
         child: Row(
           children: [
             IconButton(onPressed: onBack, icon: const BackButtonIcon()),
@@ -96,13 +98,7 @@ class ReaderTopBar extends ConsumerWidget {
                   case 'retry':
                     await retryFailedReaderPages(ref);
                   case 'web':
-                    if (serverMangaUrl != null) {
-                      launchUrlInWeb(
-                        context,
-                        '${serverMangaUrl.substring(0, serverMangaUrl.lastIndexOf('/manga/'))}/api/v1/webview#$link',
-                        ref.read(toastProvider),
-                      );
-                    }
+                    openServerWebView(context, ref, link);
                   case 'share':
                     if (link.isBlank) return;
                     if (kIsWeb || isDesktopPlatform) {
@@ -140,7 +136,7 @@ class ReaderTopBar extends ConsumerWidget {
                 ),
                 PopupMenuItem(
                   value: 'web',
-                  enabled: serverMangaUrl != null && link.isNotBlank,
+                  enabled: link.isNotBlank,
                   child: ChapterMenuRow(
                     icon: FluentIcons.globe_24_regular,
                     label: context.l10n.openChapterInWebView,

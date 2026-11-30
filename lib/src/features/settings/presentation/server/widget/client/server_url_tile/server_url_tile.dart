@@ -9,17 +9,19 @@ import 'dart:async';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
-import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../../../../../../constants/db_keys.dart';
 import '../../../../../../../constants/endpoints.dart';
 import '../../../../../../../features/auth/data/auth_credentials_store.dart';
+import '../../../../../../../features/auth/data/custom_headers_store.dart';
 import '../../../../../../../global_providers/global_providers.dart';
 import '../../../../../../../utils/crash/diagnostics.dart';
 import '../../../../../../../utils/extensions/custom_extensions.dart';
+import '../../../../../../../utils/misc/single_flight.dart';
 import '../../../../../../../utils/mixin/shared_preferences_client_mixin.dart';
+import '../../../../../../../utils/network/endpoint_selection.dart';
 import '../../../../../../../widgets/input_popup/domain/settings_prop_type.dart';
 import '../../../../../../../widgets/input_popup/settings_prop_tile.dart';
 import '../../../../../../../widgets/popup_widgets/confirm_action.dart';
@@ -166,40 +168,7 @@ String webInitialServerUrl() {
   return Uri.base.origin;
 }
 
-String? _normaliseUrl(String? value) {
-  final trimmed = value?.trim();
-  if (trimmed == null || trimmed.isEmpty) return null;
-  return trimmed.endsWith('/')
-      ? trimmed.substring(0, trimmed.length - 1)
-      : trimmed;
-}
-
-Future<String> selectServerUrl({
-  required String externalUrl,
-  required String? lanUrl,
-  required Future<bool> Function(String url) isReachable,
-}) async {
-  final lan = _normaliseUrl(lanUrl);
-  if (lan == null) return externalUrl;
-  return await isReachable(lan) ? lan : externalUrl;
-}
-
-Future<bool> serverUrlIsReachable(String url, {http.Client? client}) async {
-  final httpClient = client ?? http.Client();
-  try {
-    // An auth-required response proves reachability even when the shared session expired.
-    await httpClient
-        .head(Uri.parse(Endpoints.baseApi(baseUrl: url, appendApiToUrl: false)))
-        .timeout(const Duration(seconds: 2));
-    return true;
-  } catch (_) {
-    return false;
-  } finally {
-    if (client == null) {
-      httpClient.close();
-    }
-  }
-}
+String? _normaliseUrl(String? value) => normaliseServerUrl(value);
 
 /// Handles asynchronous connectivity failures, including missing D-Bus in sandboxed Linux.
 @visibleForTesting
@@ -211,7 +180,16 @@ StreamSubscription<List<ConnectivityResult>> listenToConnectivity(
 @Riverpod(keepAlive: true)
 class ServerEndpointResolver extends _$ServerEndpointResolver {
   StreamSubscription<List<ConnectivityResult>>? _connectivitySubscription;
-  bool _refreshing = false;
+  final _flight = SingleFlight();
+  final _firstSelection = Completer<void>();
+
+  /// Bumped by every selection, so a late LAN answer from an older one is ignored.
+  int _generation = 0;
+
+  /// Completes once the first endpoint selection of the session has settled,
+  /// whatever its outcome; the first requests wait for it (bounded) so they
+  /// are not sent to a stale LAN address that only times out.
+  Future<void> get firstSelection => _firstSelection.future;
 
   @override
   String? build() {
@@ -233,15 +211,36 @@ class ServerEndpointResolver extends _$ServerEndpointResolver {
         () => unawaited(refresh(trigger: 'connectivity')),
       );
     } catch (_) {}
-    ref.onDispose(() => _connectivitySubscription?.cancel());
+    // Rebuilds also dispose; clear the field so the next build subscribes again.
+    ref.onDispose(() {
+      _connectivitySubscription?.cancel();
+      _connectivitySubscription = null;
+    });
     Future.microtask(() => refresh(trigger: 'startup'));
     return external;
   }
 
-  Future<void> refresh({String trigger = 'connection-failure'}) async {
-    if (_refreshing) return;
+  /// Callers arriving during a probe await it, so a connection-failure
+  /// handover reads the endpoint that probe selects rather than the stale one.
+  Future<void> refresh({String trigger = 'connection-failure'}) {
+    var attemptTrigger = trigger;
+    final run = _flight.run(() async {
+      final rerun = await _refreshOnce(attemptTrigger);
+      attemptTrigger = 'settings-changed';
+      return rerun;
+    });
+    unawaited(
+      run.then((_) {}, onError: (Object _) {}).whenComplete(() {
+        if (!_firstSelection.isCompleted) _firstSelection.complete();
+      }),
+    );
+    return run;
+  }
+
+  /// Returns true when the inputs changed mid-probe and selection must run again.
+  Future<bool> _refreshOnce(String trigger) async {
     final credentials = ref.read(authCredentialsStoreProvider.notifier);
-    if (credentials.sessionChanging) return;
+    if (credentials.sessionChanging) return false;
     final epoch = credentials.sessionEpoch;
     final external =
         ref.read(serverExternalUrlProvider) ?? DBKeys.serverUrl.initial;
@@ -253,30 +252,26 @@ class ServerEndpointResolver extends _$ServerEndpointResolver {
         (ref.read(serverExternalUrlProvider) ?? DBKeys.serverUrl.initial) ==
             external &&
         ref.read(serverLanUrlProvider) == lan;
-    _refreshing = true;
+    // Inputs that changed mid-probe make the selection stale, so it runs again.
+    bool inputsChanged() =>
+        ref.mounted && !credentials.sessionChanging && !current();
+    final customHeaders = ref.read(customHttpHeadersProvider).value;
+    final generation = ++_generation;
     try {
-      final probe = Stopwatch();
-      bool? lanReachable;
-      final selected = await selectServerUrl(
+      final watch = Stopwatch()..start();
+      final race = await selectServerEndpoint(
         externalUrl: external,
         lanUrl: lan,
-        isReachable: (url) async {
-          probe.start();
-          lanReachable = await serverUrlIsReachable(url);
-          probe.stop();
-          return lanReachable!;
-        },
+        customHeaders: customHeaders,
       );
-      if (!current()) return;
+      watch.stop();
+      if (!current()) return inputsChanged();
+      final selected = race.selected;
       final previous = ref.read(serverUrlProvider);
-      if (lanReachable != null || selected != previous) {
+      if (_normaliseUrl(lan) != null || selected != previous) {
         recordDiagnostic(
           '[${DateTime.now().toIso8601String()}] endpoint: trigger=$trigger '
-          'lan=${switch (lanReachable) {
-            null => 'none',
-            true => 'reachable',
-            false => 'unreachable',
-          }} probeMs=${probe.elapsedMilliseconds} '
+          'lan=${race.lanDiagnostic} probeMs=${watch.elapsedMilliseconds} '
           'selected=${selected == external ? 'external' : 'lan'}'
           '${selected == previous ? '' : ' switched'}\n',
         );
@@ -285,11 +280,62 @@ class ServerEndpointResolver extends _$ServerEndpointResolver {
           .read(serverUrlProvider.notifier)
           .setActive(selected, isCurrent: current);
       if (current()) state = selected;
-    } finally {
-      _refreshing = false;
-      if (ref.mounted && !credentials.sessionChanging && !current()) {
-        unawaited(refresh());
+      final pendingLan = race.pendingLan;
+      if (pendingLan != null) {
+        unawaited(
+          _moveToLanWhenItAnswers(
+            pendingLan,
+            lan: _normaliseUrl(lan)!,
+            generation: generation,
+            current: current,
+          ),
+        );
       }
+      return inputsChanged();
+    } catch (_) {
+      // A rerun on the new inputs supersedes this attempt's failure.
+      if (inputsChanged()) return true;
+      rethrow;
+    }
+  }
+
+  /// Moves the session to the LAN when its probe confirms after the external
+  /// address was selected, unless a newer selection or input change came first.
+  /// Rare (a LAN slower than the external address plus [kLanGrace]), and the
+  /// same session-preserving handover as a Wi-Fi switch: requests already sent
+  /// finish on the external address, later ones use the LAN.
+  Future<void> _moveToLanWhenItAnswers(
+    Future<bool> pendingLan, {
+    required String lan,
+    required int generation,
+    required bool Function() current,
+  }) async {
+    if (!await pendingLan) return;
+    bool stillCurrent() => generation == _generation && current();
+    // The selection's own flight may still be running; once it ends, this
+    // move runs in a flight of its own so no selection interleaves with it.
+    while (stillCurrent()) {
+      var ran = false;
+      try {
+        await _flight.run(() async {
+          ran = true;
+          if (!stillCurrent() || ref.read(serverUrlProvider) == lan) {
+            return false;
+          }
+          recordDiagnostic(
+            '[${DateTime.now().toIso8601String()}] endpoint: trigger=late-lan '
+            'lan=reachable selected=lan switched\n',
+          );
+          await ref
+              .read(serverUrlProvider.notifier)
+              .setActive(lan, isCurrent: stillCurrent);
+          if (stillCurrent()) state = lan;
+          return false;
+        });
+      } catch (_) {
+        return;
+      }
+      if (ran) return;
     }
   }
 }

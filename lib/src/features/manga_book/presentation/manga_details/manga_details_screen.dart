@@ -53,7 +53,6 @@ import 'widgets/big_screen_manga_details.dart';
 import 'widgets/chapter_context_menu.dart';
 import 'widgets/edit_manga_category_dialog.dart';
 import 'widgets/manga_chapter_organizer.dart';
-import 'widgets/manga_description.dart';
 import 'widgets/manga_notes_dialog.dart';
 import 'widgets/series_header.dart';
 import 'widgets/series_info_column.dart';
@@ -657,10 +656,10 @@ class MangaDetailsScreen extends HookConsumerWidget {
                         label: context.l10n.share,
                       ),
                     ),
-                  if (data != null)
+                  if (data?.realUrl.isNotBlank == true)
                     PopupMenuItem(
                       onTap: () =>
-                          MangaDescription.openInBrowser(context, ref, data),
+                          openServerWebView(context, ref, data?.realUrl),
                       child: ChapterMenuRow(
                         icon: FluentIcons.globe_24_regular,
                         label: context.l10n.webView,
@@ -871,30 +870,22 @@ class MangaDetailsScreen extends HookConsumerWidget {
               ),
             ),
           );
-          if (topBar && !twoColumn && selectedChapters.value.isNotEmpty) {
-            return TopBarSlot(
-              slotKey: 'selection',
-              content: DesktopTitleSlot(
-                leading: IconButton(
-                  onPressed: () => selectedChapters.value = ({}),
-                  icon: const Icon(FluentIcons.dismiss_24_regular),
-                ),
-                title: Text(
-                  context.l10n.numSelected(selectedChapters.value.length),
-                ),
-                actions: selectionActions,
-              ),
-              minWidth: titleTopBarSlotMinWidth(selectionActions.length),
-              child: scaffold,
-            );
-          }
+          final selectingSlot = !twoColumn && selectedChapters.value.isNotEmpty;
           return titleTopBarSlot(
             topBar: topBar,
-            leading: detailNavigationBackButton(context),
-            title: twoColumn
+            slotKey: selectingSlot ? 'selection' : 'default',
+            leading: selectingSlot
+                ? IconButton(
+                    onPressed: () => selectedChapters.value = ({}),
+                    icon: const Icon(FluentIcons.dismiss_24_regular),
+                  )
+                : detailNavigationBackButton(context),
+            title: selectingSlot
+                ? Text(context.l10n.numSelected(selectedChapters.value.length))
+                : twoColumn
                 ? SeriesAppBarTitle(title: data?.title ?? context.l10n.manga)
                 : Text(data?.title ?? context.l10n.manga),
-            actions: pageActions,
+            actions: selectingSlot ? selectionActions : pageActions,
             child: scaffold,
           );
         },

@@ -10,6 +10,7 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 import '../../../constants/enum.dart';
 import '../../../global_providers/global_providers.dart';
 import '../../../utils/extensions/custom_extensions.dart';
+import '../../../utils/network/server_image_cache_url.dart';
 import '../../../widgets/cover_cache/cover_cache.dart';
 import '../../../widgets/server_image.dart';
 import '../../auth/data/auth_credentials_store.dart';
@@ -47,6 +48,7 @@ class OfflineCoverWarmer extends _$OfflineCoverWarmer {
     await Future<void>.delayed(const Duration(seconds: 3));
     if (!current()) return;
     final baseUrl = ref.read(serverUrlProvider);
+    final stableBaseUrl = ref.read(serverExternalUrlProvider);
     final port = ref.read(serverPortProvider);
     final addPort = ref.read(serverPortToggleProvider).ifNull();
     final manager = ref.read(coverCacheManagerProvider);
@@ -73,7 +75,14 @@ class OfflineCoverWarmer extends _$OfflineCoverWarmer {
         addPort: addPort,
       );
       final serverCacheKey = accountImageCacheKey(
-        url,
+        serverImageCacheUrl(
+          path: thumb,
+          activeBaseUrl: baseUrl,
+          stableBaseUrl: stableBaseUrl,
+          port: port,
+          addPort: addPort,
+          appendApiToUrl: false,
+        ),
         authType: authType,
         store: auth,
         credentials: credentials,
