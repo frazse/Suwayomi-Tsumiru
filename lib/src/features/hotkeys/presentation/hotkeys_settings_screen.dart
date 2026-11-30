@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../l10n/generated/app_localizations.dart';
 import '../../../utils/extensions/custom_extensions.dart';
+import '../../../utils/platform/platform_runtime.dart';
 import '../../../widgets/desktop/desktop_top_bar.dart';
 import '../../../widgets/shell/detail_navigation_shell_screen.dart';
 import '../../../widgets/web_selection_area.dart';
@@ -31,11 +32,94 @@ class HotkeysSettingsScreen extends StatelessWidget {
     return rows;
   }
 
+  List<_Row> _controllerAppRows() => [
+    _Row('Move selection', [
+      ['D-Pad'],
+      ['Left Stick'],
+    ]),
+    _Row('Smooth scroll', [
+      ['Right Stick'],
+    ]),
+    _Row('Select / Activate', [
+      ['A'],
+    ]),
+    _Row('Back / Close menu', [
+      ['B'],
+    ]),
+    _Row('Cycle category / sub-tabs', [
+      ['L1', 'R1'],
+    ]),
+    _Row('Cycle main tabs', [
+      ['L2', 'R2'],
+    ]),
+    _Row('Resume reading (Manga) / Search', [
+      ['X'],
+    ]),
+    _Row('Filter & Sort / Search', [
+      ['Y'],
+    ]),
+    _Row('Open / Close Settings', [
+      ['Start'],
+    ]),
+    _Row('Focus Nav Bar ↔ Content', [
+      ['Select'],
+    ]),
+  ];
+
+  List<_Row> _controllerReaderRows() => [
+    _Row('Next panel / page', [
+      ['A'],
+      ['R1'],
+      ['D-Pad'],
+    ]),
+    _Row('Previous panel / page', [
+      ['L1'],
+      ['D-Pad'],
+    ]),
+    _Row('Previous / Next chapter', [
+      ['L2', 'R2'],
+    ]),
+    _Row('Toggle Guided Reading', [
+      ['X'],
+      ['Select'],
+    ]),
+    _Row('Toggle Reader Overlay', [
+      ['Y'],
+      ['Start'],
+    ]),
+    _Row('Close Overlay / Exit Reader', [
+      ['B'],
+    ]),
+  ];
+
   @override
   Widget build(BuildContext context) {
     final l = context.l10n;
-    final children = [
-      SettingsGroupHeading(label: l.hotkeysGlobalSection, first: true),
+    final controllerFirst = !isKeyboardRuntime;
+    final controllerSections = <Widget>[
+      SettingsGroupHeading(
+        label: 'Controller — Navigation',
+        first: controllerFirst,
+      ),
+      SettingsGroupCard(
+        children: [
+          for (final r in _controllerAppRows())
+            _HotkeyRow(label: r.label, chords: r.chords),
+        ],
+      ),
+      const SettingsGroupHeading(label: 'Controller — Reader'),
+      SettingsGroupCard(
+        children: [
+          for (final r in _controllerReaderRows())
+            _HotkeyRow(label: r.label, chords: r.chords),
+        ],
+      ),
+    ];
+    final keyboardSections = <Widget>[
+      SettingsGroupHeading(
+        label: l.hotkeysGlobalSection,
+        first: !controllerFirst,
+      ),
       SettingsGroupCard(
         children: [
           for (final r in _globalRows(l))
@@ -50,8 +134,13 @@ class HotkeysSettingsScreen extends StatelessWidget {
         ],
       ),
     ];
+    final children = controllerFirst
+        ? [...controllerSections, ...keyboardSections]
+        : [...keyboardSections, ...controllerSections];
     final topBar = showsMergedTopBar(context);
-    final title = Text(l.keyboardShortcuts);
+    final title = Text(
+      controllerFirst ? 'Controller & Shortcuts' : l.keyboardShortcuts,
+    );
     final scaffold = Scaffold(
       appBar: topBar
           ? null

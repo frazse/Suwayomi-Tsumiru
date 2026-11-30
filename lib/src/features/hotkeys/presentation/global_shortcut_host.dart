@@ -5,6 +5,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -16,6 +17,7 @@ import '../../quick_open/presentation/unified_search/desktop_search_field.dart';
 import '../../quick_open/presentation/unified_search/unified_search_providers.dart';
 import '../../settings/presentation/general/quick_search_toggle/quick_search_toggle_tile.dart';
 import '../data/hotkey_binding.dart';
+import 'gamepad_navigation.dart';
 
 /// Hidden shell branches stay mounted; exclude their search fields to avoid stealing focus.
 bool desktopSearchNodeIsCurrent(FocusNode node) {
@@ -30,7 +32,7 @@ bool desktopSearchNodeIsCurrent(FocusNode node) {
 
 /// Must wrap the shell with a focused descendant for Shortcuts to receive keys.
 /// DismissIntent lets dialogs and menus handle Escape before global navigation.
-class GlobalShortcutHost extends ConsumerWidget {
+class GlobalShortcutHost extends HookConsumerWidget {
   const GlobalShortcutHost({super.key, required this.child});
 
   final Widget child;
@@ -41,6 +43,8 @@ class GlobalShortcutHost extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final rootFocusScope = useFocusScopeNode(debugLabel: 'app-root');
+
     void openSearch() {
       if (ref.read(quickSearchToggleProvider).ifNull()) {
         // Skip detached or hidden-branch search fields; fall back to the overlay.
@@ -97,17 +101,22 @@ class GlobalShortcutHost extends ConsumerWidget {
           ),
         },
         // Shortcuts needs a focused descendant; this scope yields to inner fields and readers.
-        child: FocusScope(
-          autofocus: true,
-          child: Builder(
-            builder: (context) => Listener(
-              // Test the bitmask so back still works when another mouse button is held.
-              onPointerDown: (event) {
-                if (event.buttons & kBackMouseButton != 0) {
-                  Actions.maybeInvoke(context, const GoBackIntent());
-                }
-              },
-              child: child,
+        child: GamepadNavigationHost(
+          focusScopeNode: rootFocusScope,
+          onOpenSearch: openSearch,
+          child: FocusScope(
+            node: rootFocusScope,
+            autofocus: true,
+            child: Builder(
+              builder: (context) => Listener(
+                // Test the bitmask so back still works when another mouse button is held.
+                onPointerDown: (event) {
+                  if (event.buttons & kBackMouseButton != 0) {
+                    Actions.maybeInvoke(context, const GoBackIntent());
+                  }
+                },
+                child: child,
+              ),
             ),
           ),
         ),
