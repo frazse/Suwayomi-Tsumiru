@@ -89,4 +89,14 @@ void main() {
       expect(_ids(c), [5, 3, 2]);
     },
   );
+
+  test(
+    'preferred group shows uncovered chapters from other groups in manga details',
+    () async {
+      final c = await _container(preference: const ['A']);
+      // A covers chapters 1 (id 1) and 3 (id 4); B covers uncovered chapter 2 (id 3).
+      // Descending sourceOrder returns [4, 3, 1].
+      expect(_ids(c), [4, 3, 1]);
+    },
+  );
 }

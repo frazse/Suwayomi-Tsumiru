@@ -163,6 +163,7 @@ data class DualScreenChapterItem(
     val id: Int,
     val name: String,
     val scanlator: String?,
+    val releaseDate: String? = null,
     val isRead: Boolean,
     val isBookmarked: Boolean,
     val isDownloaded: Boolean,
@@ -357,6 +358,7 @@ class DualScreenManager(
                                 id = id,
                                 name = (c["name"] as? String) ?: "",
                                 scanlator = c["scanlator"] as? String,
+                                releaseDate = c["releaseDate"] as? String,
                                 isRead = (c["isRead"] as? Boolean) ?: false,
                                 isBookmarked = (c["isBookmarked"] as? Boolean) ?: false,
                                 isDownloaded = (c["isDownloaded"] as? Boolean) ?: false,
@@ -433,6 +435,7 @@ class DualScreenManager(
                         id = id,
                         name = name,
                         scanlator = scanlator,
+                        releaseDate = m["releaseDate"] as? String,
                         isRead = isRead,
                         isBookmarked = isBookmarked,
                         isDownloaded = isDownloaded,
@@ -1922,6 +1925,8 @@ class BottomLibraryDashboardView(
 
                 val metaParts = mutableListOf<String>()
                 if (ch.isCurrent) metaParts.add("Up next")
+                val releaseDate = ch.releaseDate?.trim().orEmpty()
+                if (releaseDate.isNotEmpty()) metaParts.add(releaseDate)
                 if (ch.lastPageRead > 0 && ch.pageCount > 0) {
                     metaParts.add("p.${ch.lastPageRead + 1}/${ch.pageCount}")
                 } else if (ch.lastPageRead > 0) {
@@ -3689,6 +3694,10 @@ class BottomMangaDetailsChaptersView(
             )
 
             val metaParts = mutableListOf<String>()
+            val releaseDate = chapter.releaseDate?.trim().orEmpty()
+            if (releaseDate.isNotEmpty()) {
+                metaParts.add(releaseDate)
+            }
             if (!chapter.scanlator.isNullOrBlank()) {
                 metaParts.add(chapter.scanlator)
             }

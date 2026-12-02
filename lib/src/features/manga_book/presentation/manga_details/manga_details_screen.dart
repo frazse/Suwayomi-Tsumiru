@@ -311,6 +311,7 @@ class MangaDetailsScreen extends HookConsumerWidget {
               id: ch.id,
               name: ch.name,
               scanlator: ch.scanlator,
+              releaseDate: formatChapterReleaseDate(context, ch.uploadDate),
               isRead: ch.user.isRead.ifNull(),
               isBookmarked: ch.user.isBookmarked.ifNull(),
               isDownloaded: ch.user.isDownloaded.ifNull(),

@@ -7,6 +7,8 @@
 import 'dart:async';
 
 import 'package:fluentui_system_icons/fluentui_system_icons.dart';
+import 'package:flutter/rendering.dart'
+    show ScrollDirection, SliverConstraints, SliverGridRegularTileLayout;
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -48,12 +50,20 @@ class _CatchUpTabState extends ConsumerState<CatchUpTab>
   final Map<int, FocusNode> _tileFocusNodes = {};
   List<int> _lastOrderedIds = const [];
   Set<int> _lastCaughtUpIds = const {};
+  Map<int, int> _lastCaughtUpIndexById = const {};
+  Map<int, int> _lastContinueIndexById = const {};
+  int _lastCaughtUpCount = 0;
+  int _lastGridCrossAxisCount = 0;
+  double _lastGridMainAxisStride = 0.0;
   int? _focusedCatchUpMangaId;
   int? _pendingFocusMangaId;
   int _pendingFocusRetries = 0;
+  bool _hasNonPointerFocusIntent = false;
   bool _focusApplyScheduled = false;
   bool _pruneScheduled = false;
   bool _wasTabActive = false;
+  GamepadNavigationRegistry? _gamepadRegistry;
+  GamepadScreenBinding? _gamepadBinding;
 
   @override
   bool get wantKeepAlive => true;
@@ -64,21 +74,32 @@ class _CatchUpTabState extends ConsumerState<CatchUpTab>
     DualScreenService.instance.updatesCatchUpSelected.addListener(
       _onCatchUpTabSelectedChanged,
     );
+    FocusManager.instance.addHighlightModeListener(_onHighlightModeChanged);
+    _gamepadRegistry = ref.read(gamepadNavigationRegistryProvider);
+    _gamepadBinding = GamepadScreenBinding(
+      context: context,
+      onRecoverFocus: _handleRecoverFocus,
+    );
+    _gamepadRegistry!.register(_gamepadBinding!);
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     final activeNow = _isTabActive(context);
-    if (activeNow && !_wasTabActive && _pendingFocusMangaId != null) {
-      _pendingFocusRetries = 3;
-      _scheduleApplyPendingFocus();
+    if (activeNow && !_wasTabActive) {
+      _restoreFocusedOrPendingOnReturn();
     }
     _wasTabActive = activeNow;
   }
 
   @override
   void dispose() {
+    if (_gamepadBinding != null) {
+      _gamepadRegistry?.unregister(_gamepadBinding!);
+      _gamepadBinding = null;
+    }
+    FocusManager.instance.removeHighlightModeListener(_onHighlightModeChanged);
     DualScreenService.instance.updatesCatchUpSelected.removeListener(
       _onCatchUpTabSelectedChanged,
     );
@@ -90,13 +111,60 @@ class _CatchUpTabState extends ConsumerState<CatchUpTab>
     super.dispose();
   }
 
+  void _onHighlightModeChanged(FocusHighlightMode mode) {
+    if (mode == FocusHighlightMode.touch) {
+      _hasNonPointerFocusIntent = false;
+    }
+  }
+
+  bool get _shouldHoldFocusRing =>
+      _hasNonPointerFocusIntent ||
+      FocusManager.instance.highlightMode == FocusHighlightMode.traditional;
+
   void _onCatchUpTabSelectedChanged() {
     if (!mounted) return;
-    if (DualScreenService.instance.updatesCatchUpSelected.value &&
-        _pendingFocusMangaId != null) {
-      _pendingFocusRetries = 3;
+    if (DualScreenService.instance.updatesCatchUpSelected.value) {
+      _restoreFocusedOrPendingOnReturn();
+    }
+  }
+
+  void _adoptSpotlightMangaIfUnset() {
+    if (_focusedCatchUpMangaId != null) return;
+    final spotlightId = DualScreenService.instance.focusedManga.value?.id;
+    if (spotlightId != null && _lastOrderedIds.contains(spotlightId)) {
+      _focusedCatchUpMangaId = spotlightId;
+    }
+  }
+
+  void _restoreFocusedOrPendingOnReturn() {
+    if (!_isTabActive(context)) return;
+    _adoptSpotlightMangaIfUnset();
+    if (_pendingFocusMangaId == null &&
+        _focusedCatchUpMangaId != null &&
+        _lastOrderedIds.contains(_focusedCatchUpMangaId) &&
+        _shouldHoldFocusRing) {
+      final node = _tileFocusNodes[_focusedCatchUpMangaId!];
+      if (node == null || !node.hasPrimaryFocus) {
+        _pendingFocusMangaId = _focusedCatchUpMangaId;
+      }
+    }
+    if (_pendingFocusMangaId != null) {
+      _pendingFocusRetries = 6;
       _scheduleApplyPendingFocus();
     }
+  }
+
+  bool _handleRecoverFocus() {
+    if (!mounted || !_isTabActive(context)) return false;
+    _adoptSpotlightMangaIfUnset();
+    final targetId = _pendingFocusMangaId ?? _focusedCatchUpMangaId;
+    if (targetId == null || !_lastOrderedIds.contains(targetId)) {
+      return false;
+    }
+    _pendingFocusMangaId = targetId;
+    _pendingFocusRetries = 6;
+    _applyPendingFocus();
+    return true;
   }
 
   bool _isTabActive(BuildContext context) {
@@ -114,8 +182,19 @@ class _CatchUpTabState extends ConsumerState<CatchUpTab>
     () => FocusNode(debugLabel: 'catchup-$mangaId'),
   );
 
+  void _rememberCatchUpInteraction(MangaDto manga) {
+    _focusedCatchUpMangaId = manga.id;
+    DualScreenService.instance.reportFocusedManga(manga);
+  }
+
   void _onTileFocusChanged(int mangaId, bool nonPointerFocused) {
     if (nonPointerFocused) {
+      if (_pendingFocusMangaId != null &&
+          _pendingFocusMangaId != mangaId &&
+          _lastOrderedIds.contains(_pendingFocusMangaId!)) {
+        return;
+      }
+      _hasNonPointerFocusIntent = true;
       _focusedCatchUpMangaId = mangaId;
       if (_pendingFocusMangaId == mangaId) {
         _pendingFocusMangaId = null;
@@ -127,14 +206,27 @@ class _CatchUpTabState extends ConsumerState<CatchUpTab>
     if (_focusedCatchUpMangaId != mangaId) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _focusedCatchUpMangaId != mangaId) return;
+      if (_pendingFocusMangaId != null) return;
       if (!_isTabActive(context)) return;
       if (!_lastOrderedIds.contains(mangaId)) return;
       final primary = FocusManager.instance.primaryFocus;
-      if (primary == null || primary is FocusScopeNode) return;
+      if (primary == null ||
+          primary is FocusScopeNode ||
+          !isNodeVisiblyInteractive(primary)) {
+        return;
+      }
+      final myRoute = ModalRoute.of(context);
+      final primaryRoute = primary.context == null
+          ? null
+          : ModalRoute.of(primary.context!);
+      if (myRoute != null && primaryRoute != null && myRoute != primaryRoute) {
+        return;
+      }
       // Only clear tracked grid focus if the user deliberately moved focus to
       // another control on this screen (e.g. sort chip, tab, or nav rail).
       if (!_tileFocusNodes.values.contains(primary)) {
         _focusedCatchUpMangaId = null;
+        _hasNonPointerFocusIntent = false;
       }
     });
   }
@@ -142,11 +234,18 @@ class _CatchUpTabState extends ConsumerState<CatchUpTab>
   void _reconcileFocusWithEntries(
     List<CatchUpEntry> nextEntries, {
     Set<int> caughtUpIds = const {},
+    Map<int, int> caughtUpIndexById = const {},
+    Map<int, int> continueIndexById = const {},
+    int caughtUpCount = 0,
   }) {
     final nextIds = [for (final e in nextEntries) e.manga.id];
     final previousIds = _lastOrderedIds;
     final previousCaughtUpIds = _lastCaughtUpIds;
-    final previousFocusedId = _focusedCatchUpMangaId;
+    final previousFocusedId =
+        _focusedCatchUpMangaId ??
+        (DualScreenService.instance.updatesCatchUpSelected.value
+            ? DualScreenService.instance.focusedManga.value?.id
+            : null);
 
     if (previousFocusedId != null &&
         previousIds.contains(previousFocusedId) &&
@@ -157,8 +256,13 @@ class _CatchUpTabState extends ConsumerState<CatchUpTab>
         nextEntries: nextEntries,
       );
       _focusedCatchUpMangaId = nextTarget?.manga.id;
-      _pendingFocusMangaId = nextTarget?.manga.id;
-      _pendingFocusRetries = nextTarget == null ? 0 : 3;
+      if (_shouldHoldFocusRing && nextTarget != null) {
+        _pendingFocusMangaId = nextTarget.manga.id;
+        _pendingFocusRetries = 6;
+      } else {
+        _pendingFocusMangaId = null;
+        _pendingFocusRetries = 0;
+      }
 
       final reported = nextTarget?.manga;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -166,14 +270,21 @@ class _CatchUpTabState extends ConsumerState<CatchUpTab>
         DualScreenService.instance.reportFocusedManga(reported);
       });
     } else if (previousFocusedId != null && nextIds.contains(previousFocusedId)) {
-      // If the focused item moved between Tier 1 and Tier 2 slivers, its old
-      // tile unmounted and a new tile mounted, so re-attach focus cleanly.
+      _focusedCatchUpMangaId = previousFocusedId;
+      // If the focused item moved between sections or re-sorted to a new slot
+      // (potentially off-screen), or lost primary focus, re-attach & scroll.
       final movedSection =
           previousCaughtUpIds.contains(previousFocusedId) !=
           caughtUpIds.contains(previousFocusedId);
-      if (movedSection) {
+      final movedIndex =
+          previousIds.indexOf(previousFocusedId) !=
+          nextIds.indexOf(previousFocusedId);
+      final node = _tileFocusNodes[previousFocusedId];
+      final lostFocus =
+          _shouldHoldFocusRing && (node == null || !node.hasPrimaryFocus);
+      if (_shouldHoldFocusRing && (movedSection || movedIndex || lostFocus)) {
         _pendingFocusMangaId = previousFocusedId;
-        _pendingFocusRetries = 3;
+        _pendingFocusRetries = 6;
       }
       final updated = nextEntries
           .where((e) => e.manga.id == previousFocusedId)
@@ -193,6 +304,9 @@ class _CatchUpTabState extends ConsumerState<CatchUpTab>
 
     _lastOrderedIds = nextIds;
     _lastCaughtUpIds = caughtUpIds;
+    _lastCaughtUpIndexById = caughtUpIndexById;
+    _lastContinueIndexById = continueIndexById;
+    _lastCaughtUpCount = caughtUpCount;
     _schedulePruneStaleFocusNodes();
 
     if (_pendingFocusMangaId != null && _isTabActive(context)) {
@@ -226,72 +340,132 @@ class _CatchUpTabState extends ConsumerState<CatchUpTab>
     });
   }
 
+  void _scrollTowardMangaId(int targetId) {
+    if (!_scrollController.hasClients) return;
+    final crossAxisCount = _lastGridCrossAxisCount;
+    final stride = _lastGridMainAxisStride;
+    if (crossAxisCount <= 0 || stride <= 0) return;
+
+    const sortBarHeight = 52.0;
+    const sectionHeaderHeight = 44.0;
+    double? targetOffset;
+    final caughtUpIdx = _lastCaughtUpIndexById[targetId];
+    if (caughtUpIdx != null) {
+      final row = caughtUpIdx ~/ crossAxisCount;
+      targetOffset = sortBarHeight + sectionHeaderHeight + row * stride;
+    } else {
+      final contIdx = _lastContinueIndexById[targetId];
+      if (contIdx != null) {
+        final caughtUpRows = _lastCaughtUpCount == 0
+            ? 0
+            : (_lastCaughtUpCount + crossAxisCount - 1) ~/ crossAxisCount;
+        final caughtUpExtent = _lastCaughtUpCount == 0
+            ? 0.0
+            : sectionHeaderHeight + caughtUpRows * stride;
+        final row = contIdx ~/ crossAxisCount;
+        targetOffset =
+            sortBarHeight + caughtUpExtent + sectionHeaderHeight + row * stride;
+      }
+    }
+    if (targetOffset == null) return;
+
+    final pos = _scrollController.position;
+    if (!pos.hasPixels) return;
+    final desired = (targetOffset - pos.viewportDimension * 0.25).clamp(
+      pos.minScrollExtent,
+      pos.maxScrollExtent,
+    );
+    if ((pos.pixels - desired).abs() > 1.0) {
+      _scrollController.jumpTo(desired);
+    }
+  }
+
   void _applyPendingFocus() {
     if (!mounted || _pendingFocusMangaId == null) return;
     if (!_isTabActive(context)) return;
 
     final targetId = _pendingFocusMangaId!;
-    final node = _tileFocusNodes[targetId];
-    if (node == null) {
+    if (!_lastOrderedIds.contains(targetId) || !_shouldHoldFocusRing) {
       _pendingFocusMangaId = null;
       _pendingFocusRetries = 0;
       return;
     }
 
-    if (node.context == null ||
+    final node = _tileFocusNodes[targetId];
+    if (node == null ||
+        node.context == null ||
         !node.context!.mounted ||
         !node.canRequestFocus) {
       if (_pendingFocusRetries > 0) {
         _pendingFocusRetries--;
+        _scrollTowardMangaId(targetId);
         _scheduleApplyPendingFocus();
+      } else {
+        _pendingFocusMangaId = null;
       }
       return;
     }
-
-    _pendingFocusMangaId = null;
-    _pendingFocusRetries = 0;
 
     if (!node.hasPrimaryFocus) {
       node.requestFocus();
     }
 
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      final ctx = node.context;
-      if (ctx == null || !ctx.mounted) return;
-      if (FocusManager.instance.primaryFocus != node) return;
-      final scrollable = Scrollable.maybeOf(ctx);
-      if (scrollable == null) return;
-      final scrollableRender = scrollable.context.findRenderObject();
-      final itemRender = ctx.findRenderObject();
-      if (scrollableRender is! RenderBox || itemRender is! RenderBox) return;
-      if (!scrollableRender.hasSize || !itemRender.hasSize) return;
-      final topLeft = itemRender.localToGlobal(
-        Offset.zero,
-        ancestor: scrollableRender,
-      );
-      final itemRect = topLeft & itemRender.size;
-      final viewHeight = scrollableRender.size.height;
-      if (itemRect.top < 0) {
+    final ctx = node.context!;
+    final scrollable = Scrollable.maybeOf(ctx);
+    final scrollableRender = scrollable?.context.findRenderObject();
+    final itemRender = ctx.findRenderObject();
+    if (scrollableRender is! RenderBox ||
+        itemRender is! RenderBox ||
+        !scrollableRender.hasSize ||
+        !itemRender.hasSize ||
+        !itemRender.attached) {
+      if (_pendingFocusRetries > 0) {
+        _pendingFocusRetries--;
+        _scrollTowardMangaId(targetId);
+        _scheduleApplyPendingFocus();
+      } else {
+        _pendingFocusMangaId = null;
+      }
+      return;
+    }
+
+    final topLeft = itemRender.localToGlobal(
+      Offset.zero,
+      ancestor: scrollableRender,
+    );
+    final itemRect = topLeft & itemRender.size;
+    final viewHeight = scrollableRender.size.height;
+
+    if (!itemRect.top.isFinite || !itemRect.bottom.isFinite) {
+      // Focused tiles kept alive in SliverMultiBoxAdaptor's keep-alive bucket
+      // remain mounted with non-finite paint offsets when moved off-screen.
+      // Jump toward the target's new grid row so the sliver brings it onstage.
+      if (_pendingFocusRetries > 0) {
+        _pendingFocusRetries--;
+        _scrollTowardMangaId(targetId);
+        _scheduleApplyPendingFocus();
+      } else {
+        _pendingFocusMangaId = null;
+      }
+      return;
+    }
+
+    if (itemRect.top < 0 || itemRect.bottom > viewHeight) {
+      if (_scrollController.hasClients) {
+        final alignment = itemRect.top < 0 ? 0.15 : 0.85;
         unawaited(
           Scrollable.ensureVisible(
             ctx,
-            alignment: 0.15,
-            duration: const Duration(milliseconds: 120),
-            curve: Curves.easeOutCubic,
-          ),
-        );
-      } else if (itemRect.bottom > viewHeight) {
-        unawaited(
-          Scrollable.ensureVisible(
-            ctx,
-            alignment: 0.85,
+            alignment: alignment,
             duration: const Duration(milliseconds: 120),
             curve: Curves.easeOutCubic,
           ),
         );
       }
-    });
+    }
+
+    _pendingFocusMangaId = null;
+    _pendingFocusRetries = 0;
   }
 
   @override
@@ -386,11 +560,6 @@ class _CatchUpTabState extends ConsumerState<CatchUpTab>
           );
         }
 
-        _reconcileFocusWithEntries(
-          [...data.caughtUpNewReleases, ...data.continueReading],
-          caughtUpIds: {for (final e in data.caughtUpNewReleases) e.manga.id},
-        );
-
         final caughtUpIndexById = {
           for (var i = 0; i < data.caughtUpNewReleases.length; i++)
             data.caughtUpNewReleases[i].manga.id: i,
@@ -399,6 +568,14 @@ class _CatchUpTabState extends ConsumerState<CatchUpTab>
           for (var i = 0; i < data.continueReading.length; i++)
             data.continueReading[i].manga.id: i,
         };
+
+        _reconcileFocusWithEntries(
+          [...data.caughtUpNewReleases, ...data.continueReading],
+          caughtUpIds: {for (final e in data.caughtUpNewReleases) e.manga.id},
+          caughtUpIndexById: caughtUpIndexById,
+          continueIndexById: continueIndexById,
+          caughtUpCount: data.caughtUpNewReleases.length,
+        );
 
         final gridDelegate = mangaCoverUniformGridDelegate(
           gridWidth,
@@ -441,23 +618,56 @@ class _CatchUpTabState extends ConsumerState<CatchUpTab>
             outlineOnCovers: outlineOnCovers,
             limitTitleLines: limitTitleLines,
             linkLocation: MangaRoute(mangaId: manga.id).location,
-            onPressed: () =>
-                unawaited(MangaRoute(mangaId: manga.id).push(context)),
+            onPressed: () {
+              _rememberCatchUpInteraction(manga);
+              unawaited(MangaRoute(mangaId: manga.id).push(context));
+            },
             onContinueReading: quickChapterId == null
                 ? null
-                : () => unawaited(
-                    ReaderRoute(
-                      mangaId: manga.id,
-                      chapterId: quickChapterId,
-                      showReaderLayoutAnimation: true,
-                    ).push(context),
-                  ),
+                : () {
+                    _rememberCatchUpInteraction(manga);
+                    unawaited(
+                      ReaderRoute(
+                        mangaId: manga.id,
+                        chapterId: quickChapterId,
+                        showReaderLayoutAnimation: true,
+                      ).push(context),
+                    );
+                  },
           );
         }
 
-        return RefreshIndicator(
-          onRefresh: refresh,
-          child: CustomScrollView(
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            final horizontalPadding = context.usesDesktopShell ? 0.0 : 16.0;
+            final gridCrossAxisExtent =
+                (constraints.maxWidth - horizontalPadding).clamp(
+                  1.0,
+                  double.infinity,
+                );
+            final gridLayout = gridDelegate.getLayout(
+              SliverConstraints(
+                axisDirection: AxisDirection.down,
+                growthDirection: GrowthDirection.forward,
+                userScrollDirection: ScrollDirection.idle,
+                scrollOffset: 0,
+                precedingScrollExtent: 0,
+                overlap: 0,
+                remainingPaintExtent: 0,
+                crossAxisExtent: gridCrossAxisExtent,
+                crossAxisDirection: AxisDirection.right,
+                viewportMainAxisExtent: 0,
+                remainingCacheExtent: 0,
+                cacheOrigin: 0,
+              ),
+            );
+            if (gridLayout is SliverGridRegularTileLayout) {
+              _lastGridCrossAxisCount = gridLayout.crossAxisCount;
+              _lastGridMainAxisStride = gridLayout.mainAxisStride;
+            }
+            return RefreshIndicator(
+              onRefresh: refresh,
+              child: CustomScrollView(
             key: const PageStorageKey('catch-up-scroll'),
             controller: _scrollController,
             physics: const AlwaysScrollableScrollPhysics(),
@@ -557,6 +767,8 @@ class _CatchUpTabState extends ConsumerState<CatchUpTab>
               const SliverToBoxAdapter(child: SizedBox(height: 16)),
             ],
           ),
+        );
+          },
         );
       },
     );

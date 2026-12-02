@@ -546,6 +546,15 @@ class _DualScreenLibraryBridge extends HookConsumerWidget {
         onOpenChapter: (mangaId, chapterId) {
           if (!context.mounted) return;
           var targetChapterId = chapterId;
+          final libraryManga = ref
+              .read(libraryMangaListProvider)
+              .value
+              ?.where((m) => m.id == mangaId)
+              .firstOrNull;
+          if (DualScreenService.instance.updatesCatchUpSelected.value &&
+              libraryManga != null) {
+            DualScreenService.instance.reportFocusedManga(libraryManga);
+          }
           // If the tapped recent chapter was already completed, prefer the
           // series's first unread chapter when already known in memory.
           final history = ref.read(readingHistoryProvider).value;
@@ -553,12 +562,7 @@ class _DualScreenLibraryBridge extends HookConsumerWidget {
               ?.where((h) => h.manga.id == mangaId && h.id == chapterId)
               .firstOrNull;
           if (matched != null && matched.user.isRead) {
-            final manga = ref
-                .read(libraryMangaListProvider)
-                .value
-                ?.where((m) => m.id == mangaId)
-                .firstOrNull;
-            final nextUnread = manga?.user.firstUnreadChapter;
+            final nextUnread = libraryManga?.user.firstUnreadChapter;
             if (nextUnread != null) {
               targetChapterId = nextUnread.id;
             }
@@ -584,6 +588,16 @@ class _DualScreenLibraryBridge extends HookConsumerWidget {
         },
         onOpenManga: (mangaId) {
           if (!context.mounted) return;
+          if (DualScreenService.instance.updatesCatchUpSelected.value) {
+            final libraryManga = ref
+                .read(libraryMangaListProvider)
+                .value
+                ?.where((m) => m.id == mangaId)
+                .firstOrNull;
+            if (libraryManga != null) {
+              DualScreenService.instance.reportFocusedManga(libraryManga);
+            }
+          }
           final location = MangaRoute(mangaId: mangaId).location;
           unawaited(ref.read(routerConfigProvider).push(location));
         },
@@ -1099,6 +1113,7 @@ class _DualScreenLibraryBridge extends HookConsumerWidget {
                   id: ch.id,
                   name: ch.name,
                   scanlator: ch.scanlator,
+                  releaseDate: formatChapterReleaseDate(context, ch.uploadDate),
                   isRead: ch.user.isRead.ifNull(),
                   isBookmarked: ch.user.isBookmarked.ifNull(),
                   isDownloaded: ch.user.isDownloaded.ifNull(),

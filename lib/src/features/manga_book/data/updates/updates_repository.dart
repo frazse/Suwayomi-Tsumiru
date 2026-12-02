@@ -151,18 +151,27 @@ class UpdatesRepository {
     List<MangaDto> mangas, {
     Set<int> excludedCategoryIds = const {},
     int? defaultCategoryId = 0,
+    Map<int, DateTime> baselineLastReadAt = const {},
   }) async {
     final candidates = multiUnreadNewReleaseCandidates(
       mangas,
       excludedCategoryIds: excludedCategoryIds,
       defaultCategoryId: defaultCategoryId,
+      baselineLastReadAt: baselineLastReadAt,
     );
     if (candidates.isEmpty) return const {};
 
     final lastReadByManga = <int, DateTime>{};
     DateTime? minLastRead;
     for (final manga in candidates) {
-      final lastReadAt = manga.user.lastReadChapter?.user.lastReadAt.parseTimestamp;
+      final rawLastReadAt =
+          manga.user.lastReadChapter?.user.lastReadAt.parseTimestamp;
+      final baseline = baselineLastReadAt[manga.id];
+      final lastReadAt =
+          (baseline != null &&
+              (rawLastReadAt == null || baseline.isBefore(rawLastReadAt)))
+          ? baseline
+          : rawLastReadAt;
       if (lastReadAt == null) continue;
       lastReadByManga[manga.id] = lastReadAt;
       if (minLastRead == null || lastReadAt.isBefore(minLastRead)) {

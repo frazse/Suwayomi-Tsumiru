@@ -71,7 +71,20 @@ void main() {
         resumeChapterId: 101,
         resumeLabel: 'Resume Ch. 7',
         filterMode: 'all',
-        chapters: const [],
+        chapters: const [
+          DualScreenChapterEntry(
+            id: 101,
+            name: 'Chapter 7',
+            scanlator: 'Group A',
+            releaseDate: '2 days ago',
+            isRead: false,
+            isBookmarked: false,
+            isDownloaded: false,
+            lastPageRead: 0,
+            pageCount: 20,
+            isCurrent: true,
+          ),
+        ],
         backgroundColorArgb: 0xFF000000,
         surfaceColorArgb: 0xFF111111,
         textColorArgb: 0xFFFFFFFF,
@@ -92,6 +105,10 @@ void main() {
       expect(args['unreadCount'], 4);
       expect(args['resumeChapterId'], 101);
       expect(args['activateMode'], isTrue);
+      final chapters = List<Object?>.from(args['chapters'] as List);
+      expect(chapters, hasLength(1));
+      final firstChapter = Map<Object?, Object?>.from(chapters.single as Map);
+      expect(firstChapter['releaseDate'], '2 days ago');
 
       service.exitDetailsMode();
     },

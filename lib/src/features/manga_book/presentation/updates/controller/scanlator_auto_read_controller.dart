@@ -28,7 +28,7 @@ import 'catch_up_controller.dart';
 
 const _maxLogEntries = 250;
 const _maxUndoneIds = 500;
-const _maxRecentUpdatePages = 3;
+const _maxRecentUpdatePages = 10;
 
 class ScanlatorAutoReadState {
   const ScanlatorAutoReadState({
@@ -310,7 +310,9 @@ class ScanlatorAutoReadNotifier extends Notifier<ScanlatorAutoReadState> {
           const <MangaDto>[];
       final candidates = [
         for (final m in mangas)
-          if (m.user.unreadCount > 0 && m.user.lastReadChapter != null) m,
+          if (m.user.unreadCount > 0 &&
+              (m.user.lastReadChapter != null || m.readChapterCount > 0))
+            m,
       ];
       state = state.copyWith(
         isScanning: true,

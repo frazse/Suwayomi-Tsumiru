@@ -219,6 +219,7 @@ List<MangaDto> multiUnreadNewReleaseCandidates(
   List<MangaDto> mangas, {
   Set<int> excludedCategoryIds = const {},
   int? defaultCategoryId = 0,
+  Map<int, DateTime> baselineLastReadAt = const {},
 }) {
   final result = <MangaDto>[];
   for (final manga in mangas) {
@@ -231,7 +232,14 @@ List<MangaDto> multiUnreadNewReleaseCandidates(
     )) {
       continue;
     }
-    final lastReadAt = manga.user.lastReadChapter?.user.lastReadAt.parseTimestamp;
+    final rawLastReadAt =
+        manga.user.lastReadChapter?.user.lastReadAt.parseTimestamp;
+    final baseline = baselineLastReadAt[manga.id];
+    final lastReadAt =
+        (baseline != null &&
+            (rawLastReadAt == null || baseline.isBefore(rawLastReadAt)))
+        ? baseline
+        : rawLastReadAt;
     final latestFetchedAt = manga.latestFetchedChapter?.fetchedAt.parseTimestamp;
     if (lastReadAt == null || latestFetchedAt == null) continue;
     if (latestFetchedAt.isAfter(lastReadAt)) {
@@ -262,6 +270,7 @@ CatchUpSectionsResult buildCatchUpSections({
   DateTime? now,
   Duration inProgressMaxAge = kCatchUpInProgressMaxAge,
   int inProgressMaxUnread = kCatchUpInProgressMaxUnread,
+  Map<int, DateTime> baselineLastReadAt = const {},
 }) {
   final clock = now ?? DateTime.now();
   final inProgressCutoff = clock.subtract(inProgressMaxAge);
@@ -292,6 +301,12 @@ CatchUpSectionsResult buildCatchUpSections({
 
     final lastRead = manga.user.lastReadChapter;
     final lastReadAt = lastRead?.user.lastReadAt.parseTimestamp;
+    final baseline = baselineLastReadAt[manga.id];
+    final effectiveLastReadAt =
+        (baseline != null &&
+            (lastReadAt == null || baseline.isBefore(lastReadAt)))
+        ? baseline
+        : lastReadAt;
     final latestFetchedAt = manga.latestFetchedChapter?.fetchedAt.parseTimestamp;
     final isInProgress =
         lastRead != null &&
@@ -309,9 +324,9 @@ CatchUpSectionsResult buildCatchUpSections({
       newSinceLastRead = newChaptersSinceLastRead[manga.id]!.clamp(0, unread);
     } else if (unread == 1 &&
         !isInProgress &&
-        lastReadAt != null &&
+        effectiveLastReadAt != null &&
         latestFetchedAt != null &&
-        latestFetchedAt.isAfter(lastReadAt)) {
+        latestFetchedAt.isAfter(effectiveLastReadAt)) {
       newSinceLastRead = 1;
     } else {
       newSinceLastRead = 0;

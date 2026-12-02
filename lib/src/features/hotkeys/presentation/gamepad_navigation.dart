@@ -60,6 +60,7 @@ class GamepadScreenBinding {
     this.onPrimaryAction,
     this.onSecondaryAction,
     this.onSelectAction,
+    this.onRecoverFocus,
   });
 
   final BuildContext context;
@@ -77,11 +78,17 @@ class GamepadScreenBinding {
   /// Return true if handled; otherwise falls back to toggling nav bar focus.
   final bool Function()? onSelectAction;
 
+  /// Screen-specific focus recovery (e.g. restoring or advancing Catch-up selection)
+  /// consulted before falling back to the top-left visible item.
+  final bool Function()? onRecoverFocus;
+
   bool get isActive {
     if (!context.mounted) return false;
     if (!TickerMode.valuesOf(context).enabled) return false;
     final route = ModalRoute.of(context);
     if (route != null && !route.isCurrent) return false;
+    final excludeFocus = context.findAncestorWidgetOfExactType<ExcludeFocus>();
+    if (excludeFocus != null && excludeFocus.excluding) return false;
     return true;
   }
 }
@@ -157,6 +164,16 @@ class GamepadNavigationRegistry {
     }
     return false;
   }
+
+  bool invokeRecoverFocus() {
+    for (var i = _bindings.length - 1; i >= 0; i--) {
+      final b = _bindings[i];
+      if (b.isActive && b.onRecoverFocus != null) {
+        if (b.onRecoverFocus!()) return true;
+      }
+    }
+    return false;
+  }
 }
 
 final gamepadNavigationRegistryProvider = Provider<GamepadNavigationRegistry>(
@@ -170,6 +187,7 @@ void useGamepadScreenBinding(
   VoidCallback? onPrimaryAction,
   VoidCallback? onSecondaryAction,
   bool Function()? onSelectAction,
+  bool Function()? onRecoverFocus,
 }) {
   final context = useContext();
   final cycleRef = useRef(onCycleSubTab);
@@ -180,6 +198,8 @@ void useGamepadScreenBinding(
   secondaryRef.value = onSecondaryAction;
   final selectRef = useRef(onSelectAction);
   selectRef.value = onSelectAction;
+  final recoverRef = useRef(onRecoverFocus);
+  recoverRef.value = onRecoverFocus;
 
   useEffect(() {
     final registry = ref.read(gamepadNavigationRegistryProvider);
@@ -197,6 +217,9 @@ void useGamepadScreenBinding(
       onSelectAction: onSelectAction == null
           ? null
           : () => selectRef.value?.call() ?? false,
+      onRecoverFocus: onRecoverFocus == null
+          ? null
+          : () => recoverRef.value?.call() ?? false,
     );
     registry.register(binding);
     return () => registry.unregister(binding);
@@ -205,6 +228,7 @@ void useGamepadScreenBinding(
     onPrimaryAction != null,
     onSecondaryAction != null,
     onSelectAction != null,
+    onRecoverFocus != null,
   ]);
 }
 
@@ -462,6 +486,9 @@ class _GamepadNavigationHostState extends ConsumerState<GamepadNavigationHost> {
       if (focusContent &&
           FocusManager.instance.highlightMode ==
               FocusHighlightMode.traditional) {
+        if (registry.invokeRecoverFocus()) {
+          return;
+        }
         final target = findInitialGamepadFocusTarget(
           rootScope: widget.focusScopeNode,
           excludeScope: navScope,
@@ -641,6 +668,10 @@ class _GamepadNavigationHostState extends ConsumerState<GamepadNavigationHost> {
       final router = GoRouter.maybeOf(context);
       final loc = router?.routerDelegate.currentConfiguration.uri.path ?? '';
       if (loc.contains('/chapter/')) return;
+
+      if (_registry.invokeRecoverFocus()) {
+        return;
+      }
 
       final target = findInitialGamepadFocusTarget(
         rootScope: widget.focusScopeNode,

@@ -13,21 +13,163 @@ const String kUnknownScanlatorGroup = '';
 String scanlatorGroupOf(ChapterDto c) =>
     c.scanlator.isNotBlank ? c.scanlator! : kUnknownScanlatorGroup;
 
-/// Filters by scanlator without assuming that equal chapter numbers identify
-/// alternate releases. Every row from a preferred group survives, including
-/// specials and series whose numbering restarts. [keepChapterId] keeps an open
-/// reader chapter visible even when its group is not preferred.
+/// Filters the chapter list according to ranked [preferred] scanlation groups.
+///
+/// For each valid chapter number:
+/// - If [keepChapterId] matches a row, that row's scanlator group is kept so an
+///   active reader chapter stays pinned without repeating alternate groups.
+/// - Otherwise, the highest-ranked group in [preferred] covering that chapter
+///   number wins, hiding lower-ranked and non-preferred copies.
+/// - If no preferred group covers that chapter number, falls back to the
+///   non-preferred group with the highest chapter coverage across the series
+///   (breaking ties deterministically by sourceOrder/id) so uncovered chapters
+///   remain visible without repeating duplicate releases.
+///
+/// When a higher-ranked winning group covers chapter `N.0` and another group
+/// only provides multi-part splits (`>= 2` non-extra parts such as `N.1`,
+/// `N.2`), those redundant split parts are hidden (and vice versa if a winning
+/// group covers `N` via `>= 2` split parts while another group has `N.0`).
+///
+/// Every row belonging to the winning group for that chapter number survives,
+/// preserving volume restarts and multi-part chapters within the same group.
+/// Unnumbered chapters (`chapterNumber < 0` or non-finite) remain visible
+/// unless a preferred group already provides an unnumbered chapter with the
+/// same normalized name.
 List<ChapterDto> filterPreferredScanlators(
   List<ChapterDto> chapters,
   List<String> preferred, {
   int? keepChapterId,
 }) {
-  if (preferred.isEmpty) return chapters;
+  if (preferred.isEmpty || chapters.isEmpty) return chapters;
+
+  final byNumber = <double, List<ChapterDto>>{};
+  final unnumbered = <ChapterDto>[];
+  final groupCoverage = <String, int>{};
+  final preferredRank = <String, int>{
+    for (var i = 0; i < preferred.length; i++) preferred[i]: i,
+  };
+  final preferredUnnumberedNames = <String>{};
+
+  for (final chapter in chapters) {
+    final group = scanlatorGroupOf(chapter);
+    groupCoverage[group] = (groupCoverage[group] ?? 0) + 1;
+    if (_hasValidChapterNumber(chapter)) {
+      byNumber.putIfAbsent(chapter.chapterNumber, () => []).add(chapter);
+    } else {
+      unnumbered.add(chapter);
+      if (preferredRank.containsKey(group)) {
+        preferredUnnumberedNames.add(_normalizedChapterName(chapter.name));
+      }
+    }
+  }
+
+  final selectedIds = <int>{};
+  for (final releases in byNumber.values) {
+    final picked = _pickReaderGroupReleases(
+      releases,
+      scanlatorGroup: '',
+      preferred: preferred,
+      groupCoverage: groupCoverage,
+      offline: false,
+      keepChapterId: keepChapterId,
+    );
+    for (final chapter in picked) {
+      selectedIds.add(chapter.id);
+    }
+  }
+
+  bool outranks(String a, String b) {
+    final rankA = preferredRank[a];
+    final rankB = preferredRank[b];
+    if (rankA != null && rankB != null) return rankA < rankB;
+    if (rankA != null) return true;
+    if (rankB != null) return false;
+    return (groupCoverage[a] ?? 0) >= (groupCoverage[b] ?? 0);
+  }
+
+  final (:wholeByBaseGroup, :splitByBaseGroup) = _indexWholeAndSplitChapters(
+    chapters,
+  );
+  for (final entry in splitByBaseGroup.entries) {
+    final base = entry.key;
+    final wholeGroups = wholeByBaseGroup[base];
+    if (wholeGroups == null || wholeGroups.isEmpty) continue;
+
+    final selectedWholeGroups = [
+      for (final wg in wholeGroups.entries)
+        if (wg.value.any((c) => selectedIds.contains(c.id))) wg,
+    ];
+    if (selectedWholeGroups.isEmpty) continue;
+
+    for (final sg in entry.value.entries) {
+      final splitGroup = sg.key;
+      final parts = sg.value;
+      if (parts.length < 2) continue;
+      if (parts.any((c) => c.id == keepChapterId)) continue;
+
+      final coveredByHigherWhole = selectedWholeGroups.any(
+        (wg) =>
+            wg.key != splitGroup &&
+            outranks(wg.key, splitGroup) &&
+            wg.value.any(
+              (whole) =>
+                  selectedIds.contains(whole.id) &&
+                  parts.every((part) => _volumesCompatible(whole.name, part.name)),
+            ),
+      );
+      if (coveredByHigherWhole) {
+        for (final part in parts) {
+          selectedIds.remove(part.id);
+        }
+      }
+    }
+  }
+
+  for (final entry in wholeByBaseGroup.entries) {
+    final base = entry.key;
+    final splitGroups = splitByBaseGroup[base];
+    if (splitGroups == null || splitGroups.isEmpty) continue;
+
+    final selectedSplitGroups = [
+      for (final sg in splitGroups.entries)
+        if (sg.value.length >= 2 &&
+            sg.value.every((c) => selectedIds.contains(c.id)))
+          sg,
+    ];
+    if (selectedSplitGroups.isEmpty) continue;
+
+    for (final wg in entry.value.entries) {
+      final wholeGroup = wg.key;
+      if (wg.value.length > 1) continue;
+      final target = wg.value.single;
+      if (target.id == keepChapterId || !selectedIds.contains(target.id)) {
+        continue;
+      }
+
+      final coveredByHigherSplits = selectedSplitGroups.any(
+        (sg) =>
+            sg.key != wholeGroup &&
+            outranks(sg.key, wholeGroup) &&
+            sg.value.every((part) => _volumesCompatible(part.name, target.name)),
+      );
+      if (coveredByHigherSplits) {
+        selectedIds.remove(target.id);
+      }
+    }
+  }
+
+  for (final chapter in unnumbered) {
+    final group = scanlatorGroupOf(chapter);
+    if (chapter.id == keepChapterId ||
+        preferredRank.containsKey(group) ||
+        !preferredUnnumberedNames.contains(_normalizedChapterName(chapter.name))) {
+      selectedIds.add(chapter.id);
+    }
+  }
+
   return [
     for (final chapter in chapters)
-      if (chapter.id == keepChapterId ||
-          preferred.contains(scanlatorGroupOf(chapter)))
-        chapter,
+      if (selectedIds.contains(chapter.id)) chapter,
   ];
 }
 
@@ -77,15 +219,20 @@ List<List<ChapterDto>> _duplicateReleaseGroups(List<ChapterDto> chapters) {
 
   final releaseGroups = <List<ChapterDto>>[];
   for (final rows in byNumber.values) {
-    final seenGroups = <String>{};
-    var hasMultiRowGroup = false;
+    final seenNameByGroup = <String, String>{};
+    var hasDistinctMultiRowGroup = false;
     for (final row in rows) {
-      if (!seenGroups.add(scanlatorGroupOf(row))) {
-        hasMultiRowGroup = true;
+      final group = scanlatorGroupOf(row);
+      final normalized = _normalizedChapterName(row.name);
+      final existingName = seenNameByGroup[group];
+      if (existingName == null) {
+        seenNameByGroup[group] = normalized;
+      } else if (existingName != normalized) {
+        hasDistinctMultiRowGroup = true;
         break;
       }
     }
-    if (!hasMultiRowGroup) {
+    if (!hasDistinctMultiRowGroup) {
       final ordered = [...rows]..sort(_compareSourceOrder);
       releaseGroups.add(ordered);
     } else {
@@ -97,12 +244,19 @@ List<List<ChapterDto>> _duplicateReleaseGroups(List<ChapterDto> chapters) {
           continue;
         }
         final current = localGroups.last;
+        final isSameGroupDuplicate = current.any(
+          (candidate) =>
+              scanlatorGroupOf(candidate) == scanlatorGroupOf(chapter) &&
+              _normalizedChapterName(candidate.name) ==
+                  _normalizedChapterName(chapter.name),
+        );
         final groupAlreadyPresent = current.any(
           (candidate) =>
               scanlatorGroupOf(candidate) == scanlatorGroupOf(chapter),
         );
-        if (!groupAlreadyPresent &&
-            _canConfidentlyMatch(current.last, chapter)) {
+        if (isSameGroupDuplicate ||
+            (!groupAlreadyPresent &&
+                _canConfidentlyMatch(current.last, chapter))) {
           current.add(chapter);
         } else {
           localGroups.add([chapter]);
@@ -306,9 +460,44 @@ class ScanlatorReadMatch {
 }
 
 final RegExp _extraOrSideTitlePattern = RegExp(
-  r'\b(extras?|bonus|omake|side(?:\s*(?:story|chapter))?|specials?|interludes?|afterwords?|epilogues?|prologues?|notices?|hiatus|announcements?)\b',
+  r"\b(extras?|bonus|omake|side(?:\s*(?:story|chapter))?|specials?|interludes?|afterwords?|postscripts?|epilogues?|prologues?|notices?|hiatus|announcements?|illustrations?|collaborations?|character\s+profiles?|q\s*&\s*a|interviews?|recaps?|previews?|teasers?|trailers?|author'?s?\s+notes?)\b",
   caseSensitive: false,
 );
+
+final RegExp _volumeNumberPattern = RegExp(
+  r'\bvol(?:ume)?\.?\s*(\d+)\b',
+  caseSensitive: false,
+);
+
+final RegExp _chapterPrefixPattern = RegExp(
+  r'^(?:vol(?:ume)?\.?\s*\d+\s*[:\-\u2013\u2014]?\s*)?(?:ch(?:apter)?|ep(?:isode)?)\.?\s*\d+(?:\.\d+)?\s*[:\-\u2013\u2014]?\s*',
+  caseSensitive: false,
+);
+
+final RegExp _partOnlySubtitlePattern = RegExp(
+  r'^(?:part|pt\.?)\s*\d+$|^\(\d+\)$',
+  caseSensitive: false,
+);
+
+int? _extractVolumeNumber(String name) {
+  final match = _volumeNumberPattern.firstMatch(name);
+  return match == null ? null : int.tryParse(match.group(1)!);
+}
+
+String _chapterSubtitle(String name) =>
+    _normalizedChapterName(name.trim().replaceFirst(_chapterPrefixPattern, ''));
+
+bool _isPartOnlySubtitle(String subtitle) =>
+    subtitle.isNotEmpty && _partOnlySubtitlePattern.hasMatch(subtitle);
+
+bool _setsEqual(Set<String> a, Set<String> b) =>
+    a.length == b.length && a.containsAll(b);
+
+bool _volumesCompatible(String aName, String bName) {
+  final volA = _extractVolumeNumber(aName);
+  final volB = _extractVolumeNumber(bName);
+  return volA == null || volB == null || volA == volB;
+}
 
 bool _isWholeChapterNumber(double value) =>
     value >= 0 && value.isFinite && (value - value.roundToDouble()).abs() < 1e-4;
@@ -325,27 +514,120 @@ bool _isHighFractionChapter(double value) {
   return frac >= 0.5 - 1e-4;
 }
 
-bool _hasNonExtraSplitNumberAndTitle(ChapterDto chapter) {
-  if (!_hasValidChapterNumber(chapter)) return false;
-  if (_isWholeChapterNumber(chapter.chapterNumber)) return false;
-  if (_isHalfChapterNumber(chapter.chapterNumber)) return false;
-  if (_extraOrSideTitlePattern.hasMatch(chapter.name)) return false;
-  return true;
+int? _splitTenth(double value) {
+  if (value < 0 || !value.isFinite) return null;
+  final scaled = (value - value.floorToDouble()) * 10.0;
+  final rounded = scaled.round();
+  if (rounded >= 1 && rounded <= 9 && (scaled - rounded).abs() < 1e-3) {
+    return rounded;
+  }
+  return null;
+}
+
+({
+  Map<int, Map<String, List<ChapterDto>>> wholeByBaseGroup,
+  Map<int, Map<String, List<ChapterDto>>> splitByBaseGroup,
+})
+_indexWholeAndSplitChapters(List<ChapterDto> allChapters) {
+  final wholeByBaseGroup = <int, Map<String, List<ChapterDto>>>{};
+  final rawSplitCandidates = <int, Map<String, List<ChapterDto>>>{};
+
+  for (final chapter in allChapters) {
+    if (!_hasValidChapterNumber(chapter)) continue;
+    if (_extraOrSideTitlePattern.hasMatch(chapter.name)) continue;
+    final group = scanlatorGroupOf(chapter);
+    if (_isWholeChapterNumber(chapter.chapterNumber)) {
+      final base = chapter.chapterNumber.round();
+      wholeByBaseGroup
+          .putIfAbsent(base, () => {})
+          .putIfAbsent(group, () => [])
+          .add(chapter);
+    } else {
+      final base = chapter.chapterNumber.floor();
+      rawSplitCandidates
+          .putIfAbsent(base, () => {})
+          .putIfAbsent(group, () => [])
+          .add(chapter);
+    }
+  }
+
+  // Filter split candidates per (base, group):
+  // - `.5` counts as a split part only when it bridges `.1..0.4` and `.6+` in
+  //   a 6+ part split (e.g. 1.1..1.9).
+  // - High fractions (>= .6) count as splits only when the group has >= 2 low
+  //   fractions including both `.3` and `.4`, protecting `.1, .2` + `.6` bonus
+  //   uploads.
+  // - Groups whose parts carry 2+ distinct story subtitles (e.g. daily comic
+  //   collections numbered as `.1, .2, ...`) are excluded.
+  final splitByBaseGroup = <int, Map<String, List<ChapterDto>>>{};
+  for (final baseEntry in rawSplitCandidates.entries) {
+    final base = baseEntry.key;
+    for (final groupEntry in baseEntry.value.entries) {
+      final group = groupEntry.key;
+      final candidates = groupEntry.value;
+      final tenths = <int>{
+        for (final c in candidates) ?_splitTenth(c.chapterNumber),
+      };
+      final hasBridgedHalf =
+          tenths.contains(1) &&
+          tenths.contains(2) &&
+          tenths.contains(3) &&
+          tenths.contains(4) &&
+          tenths.contains(6);
+      final lowFractions = [
+        for (final c in candidates)
+          if (!_isHighFractionChapter(c.chapterNumber)) c,
+      ];
+      final allowHighFractions =
+          lowFractions.length >= 2 &&
+          tenths.contains(3) &&
+          tenths.contains(4);
+
+      final validSplits = <ChapterDto>[];
+      for (final c in candidates) {
+        if (_isHalfChapterNumber(c.chapterNumber)) {
+          if (hasBridgedHalf) validSplits.add(c);
+        } else if (_isHighFractionChapter(c.chapterNumber)) {
+          if (allowHighFractions) validSplits.add(c);
+        } else {
+          validSplits.add(c);
+        }
+      }
+      if (validSplits.isEmpty) continue;
+
+      final distinctSubtitles = <String>{
+        for (final c in validSplits)
+          if (_chapterSubtitle(c.name) case final sub
+              when sub.isNotEmpty && !_isPartOnlySubtitle(sub))
+            sub,
+      };
+      if (distinctSubtitles.length >= 2) continue;
+
+      validSplits.sort(_compareSourceOrder);
+      splitByBaseGroup.putIfAbsent(base, () => {})[group] = validSplits;
+    }
+  }
+
+  return (
+    wholeByBaseGroup: wholeByBaseGroup,
+    splitByBaseGroup: splitByBaseGroup,
+  );
 }
 
 /// Returns detailed matches for unread chapters that should inherit read state
-/// from alternate scanlation groups, covering:
-/// 1. Exact same chapter numbers across distinct groups (`50 == 50`, `11.5 == 11.5`).
-/// 2. Full chapter `N` read in Group A -> unread non-`.5`/non-extra split
-///    parts (`N.1`, `N.2`, ...) in Group B when Group B has no `N`.
-/// 3. All split parts (`>= 2` parts such as `N.1`, `N.2`) read in Group A
-///    -> unread full chapter `N` in Group B.
+/// from alternate scanlation groups (or duplicate/split aggregator uploads),
+/// covering:
+/// 1. Exact same chapter numbers across releases (`50 == 50`, `11.5 == 11.5`),
+///    including exact-name duplicates within the same group.
+/// 2. Full chapter `N` read -> unread non-extra split parts (`N.1`, `N.2`, ...)
+///    across groups, or within the same group when structured as true split parts.
+/// 3. All split parts (`>= 2` parts such as `N.1`, `N.2`) read -> unread full `N`.
 List<ScanlatorReadMatch> reconcileMatchesForReadNumbers(
   List<ChapterDto> allChapters,
 ) {
   final matchesById = <int, ScanlatorReadMatch>{};
 
-  // 1. Exact-number matches across distinct scanlator groups.
+  // 1. Exact-number matches across duplicate releases.
   for (final releases in _duplicateReleaseGroups(allChapters)) {
     final readSources = [
       for (final chapter in releases)
@@ -363,54 +645,71 @@ List<ScanlatorReadMatch> reconcileMatchesForReadNumbers(
     }
   }
 
-  // 2. Index whole chapters and split-part candidates by (baseInt, group).
-  final wholeByBaseGroup = <int, Map<String, List<ChapterDto>>>{};
-  final rawSplitCandidates = <int, Map<String, List<ChapterDto>>>{};
+  // 2. Index non-extra whole chapters and split-part candidates by (baseInt, group).
+  final (:wholeByBaseGroup, :splitByBaseGroup) = _indexWholeAndSplitChapters(
+    allChapters,
+  );
 
-  for (final chapter in allChapters) {
-    if (!_hasValidChapterNumber(chapter)) continue;
-    final group = scanlatorGroupOf(chapter);
-    if (_isWholeChapterNumber(chapter.chapterNumber)) {
-      final base = chapter.chapterNumber.round();
-      wholeByBaseGroup
-          .putIfAbsent(base, () => {})
-          .putIfAbsent(group, () => [])
-          .add(chapter);
-    } else if (_hasNonExtraSplitNumberAndTitle(chapter)) {
-      final base = chapter.chapterNumber.floor();
-      rawSplitCandidates
-          .putIfAbsent(base, () => {})
-          .putIfAbsent(group, () => [])
-          .add(chapter);
+  // Count how many chapters per group pair a whole N.0 with >= 2 compatible
+  // split parts starting from .1 and .2. When a group establishes this pattern
+  // across >= 2 chapters in the series (e.g. aggregator mirroring both full
+  // and split uploads), lone leftover fragments (e.g. N.1 without N.2 or N.2
+  // without N.1) for other read whole chapters in that group are also splits.
+  final sameGroupMultiSplitCounts = <String, int>{};
+  for (final entry in splitByBaseGroup.entries) {
+    final wholeGroups = wholeByBaseGroup[entry.key];
+    if (wholeGroups == null || wholeGroups.isEmpty) continue;
+    for (final sg in entry.value.entries) {
+      final splitGroup = sg.key;
+      final sameGroupWholeRows = wholeGroups[splitGroup];
+      if (sameGroupWholeRows == null) continue;
+
+      final targets = sg.value;
+      final tenths = <int>{
+        for (final c in targets) ?_splitTenth(c.chapterNumber),
+      };
+      if (targets.length < 2 ||
+          !tenths.contains(1) ||
+          !tenths.contains(2)) {
+        continue;
+      }
+
+      final wholeHasVol = sameGroupWholeRows.any(
+        (w) => _extractVolumeNumber(w.name) != null,
+      );
+      final splitHasVol = targets.any(
+        (t) => _extractVolumeNumber(t.name) != null,
+      );
+      if (wholeHasVol != splitHasVol) continue;
+
+      final wholeSubs = <String>{
+        for (final w in sameGroupWholeRows)
+          if (_chapterSubtitle(w.name) case final sub when sub.isNotEmpty) sub,
+      };
+      final targetSubs = <String>{
+        for (final t in targets)
+          if (_chapterSubtitle(t.name) case final sub
+              when sub.isNotEmpty && !_isPartOnlySubtitle(sub))
+            sub,
+      };
+      if (wholeSubs.isNotEmpty &&
+          targetSubs.isNotEmpty &&
+          !_setsEqual(wholeSubs, targetSubs)) {
+        continue;
+      }
+
+      if (targets.any(
+        (t) =>
+            sameGroupWholeRows.any((w) => _volumesCompatible(w.name, t.name)),
+      )) {
+        sameGroupMultiSplitCounts[splitGroup] =
+            (sameGroupMultiSplitCounts[splitGroup] ?? 0) + 1;
+      }
     }
   }
 
-  // Filter split candidates per (base, group):
-  // - Groups that already have a whole chapter `N.0` are excluded (their `N.1`
-  //   alongside `N.0` is likely an extra/supplement rather than a split of `N`).
-  // - High fractions (>= .6) count as splits only if the group has >= 2 low
-  //   fractions (< .5, e.g. .1 and .2), protecting bonus `.6`/`.9` uploads.
-  final splitByBaseGroup = <int, Map<String, List<ChapterDto>>>{};
-  for (final baseEntry in rawSplitCandidates.entries) {
-    final base = baseEntry.key;
-    final wholeGroups = wholeByBaseGroup[base];
-    for (final groupEntry in baseEntry.value.entries) {
-      final group = groupEntry.key;
-      if (wholeGroups != null && wholeGroups.containsKey(group)) continue;
-      final lowFractions = [
-        for (final c in groupEntry.value)
-          if (!_isHighFractionChapter(c.chapterNumber)) c,
-      ];
-      final validSplits = lowFractions.length >= 2
-          ? groupEntry.value
-          : lowFractions;
-      if (validSplits.isEmpty) continue;
-      validSplits.sort(_compareSourceOrder);
-      splitByBaseGroup.putIfAbsent(base, () => {})[group] = validSplits;
-    }
-  }
-
-  // 2a. Full N read in Group A -> unread split parts in Group B.
+  // 2a. Full N read -> unread split parts (cross-group preferred, or same-group
+  // when clearly formatted as true split parts rather than supplementary extras).
   for (final entry in splitByBaseGroup.entries) {
     final base = entry.key;
     final wholeGroups = wholeByBaseGroup[base];
@@ -428,24 +727,90 @@ List<ScanlatorReadMatch> reconcileMatchesForReadNumbers(
 
     for (final sg in entry.value.entries) {
       final splitGroup = sg.key;
-      final matchedSources = [
+      final targets = sg.value;
+      final sameGroupWholeRows = wholeGroups[splitGroup];
+      final tenths = <int>{
+        for (final c in targets) ?_splitTenth(c.chapterNumber),
+      };
+      final hasMultiFromOne =
+          targets.length >= 2 && tenths.contains(1) && tenths.contains(2);
+      final seriesHasSameGroupMultiSplits =
+          (sameGroupMultiSplitCounts[splitGroup] ?? 0) >= 2;
+
+      if (sameGroupWholeRows != null) {
+        final wholeHasVol = sameGroupWholeRows.any(
+          (w) => _extractVolumeNumber(w.name) != null,
+        );
+        final splitHasVol = targets.any(
+          (t) => _extractVolumeNumber(t.name) != null,
+        );
+        if (wholeHasVol != splitHasVol) continue;
+
+        final wholeSubs = <String>{
+          for (final w in sameGroupWholeRows)
+            if (_chapterSubtitle(w.name) case final sub when sub.isNotEmpty)
+              sub,
+        };
+        final targetSubs = <String>{
+          for (final t in targets)
+            if (_chapterSubtitle(t.name) case final sub
+                when sub.isNotEmpty && !_isPartOnlySubtitle(sub))
+              sub,
+        };
+        if (wholeSubs.isNotEmpty &&
+            targetSubs.isNotEmpty &&
+            !_setsEqual(wholeSubs, targetSubs)) {
+          continue;
+        }
+      }
+
+      final otherSources = [
         for (final r in readWholeByGroup.entries)
           if (r.key != splitGroup) r.value,
       ];
-      if (matchedSources.isEmpty) continue;
-      for (final target in sg.value) {
-        if (!target.user.isRead && !matchesById.containsKey(target.id)) {
-          matchesById[target.id] = ScanlatorReadMatch(
-            targetChapter: target,
-            matchedByChapters: matchedSources,
-            kind: ScanlatorMatchKind.fullToSplit,
-          );
+      final candidateSources = otherSources.isNotEmpty
+          ? otherSources
+          : (readWholeByGroup.containsKey(splitGroup)
+                ? [readWholeByGroup[splitGroup]!]
+                : const <ChapterDto>[]);
+      if (candidateSources.isEmpty) continue;
+
+      for (final target in targets) {
+        if (target.user.isRead || matchesById.containsKey(target.id)) continue;
+        if (sameGroupWholeRows != null) {
+          final targetSub = _chapterSubtitle(target.name);
+          final matchesWholeSubtitle =
+              targetSub.isNotEmpty &&
+              sameGroupWholeRows.any(
+                (w) => _chapterSubtitle(w.name) == targetSub,
+              );
+          final allowSeriesSplitFragment =
+              seriesHasSameGroupMultiSplits &&
+              (targetSub.isEmpty ||
+                  matchesWholeSubtitle ||
+                  _isPartOnlySubtitle(targetSub));
+          if (!hasMultiFromOne &&
+              !matchesWholeSubtitle &&
+              !_isPartOnlySubtitle(targetSub) &&
+              !allowSeriesSplitFragment) {
+            continue;
+          }
         }
+        final compatibleSources = [
+          for (final s in candidateSources)
+            if (_volumesCompatible(s.name, target.name)) s,
+        ];
+        if (compatibleSources.isEmpty) continue;
+        matchesById[target.id] = ScanlatorReadMatch(
+          targetChapter: target,
+          matchedByChapters: compatibleSources,
+          kind: ScanlatorMatchKind.fullToSplit,
+        );
       }
     }
   }
 
-  // 2b. All split parts (>= 2) read in Group A -> unread full N in Group B.
+  // 2b. All split parts (>= 2) read -> unread full N (cross-group preferred, or same-group).
   for (final entry in wholeByBaseGroup.entries) {
     final base = entry.key;
     final splitGroups = splitByBaseGroup[base];
@@ -467,14 +832,24 @@ List<ScanlatorReadMatch> reconcileMatchesForReadNumbers(
       final target = wg.value.single;
       if (target.user.isRead || matchesById.containsKey(target.id)) continue;
 
-      final matchedParts = <ChapterDto>[
+      final otherParts = <ChapterDto>[
         for (final sg in completedSplitGroups.entries)
           if (sg.key != wholeGroup) ...sg.value,
       ];
-      if (matchedParts.isEmpty) continue;
+      final candidateParts = otherParts.isNotEmpty
+          ? otherParts
+          : (completedSplitGroups[wholeGroup] ?? const <ChapterDto>[]);
+      if (candidateParts.isEmpty) continue;
+
+      final compatibleParts = [
+        for (final part in candidateParts)
+          if (_volumesCompatible(part.name, target.name)) part,
+      ];
+      if (compatibleParts.isEmpty) continue;
+
       matchesById[target.id] = ScanlatorReadMatch(
         targetChapter: target,
-        matchedByChapters: matchedParts,
+        matchedByChapters: compatibleParts,
         kind: ScanlatorMatchKind.splitToFull,
       );
     }

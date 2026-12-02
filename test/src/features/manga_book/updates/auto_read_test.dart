@@ -306,4 +306,33 @@ void main() {
     expect(find.text('Undone'), findsOneWidget);
     expect(find.text('Re-apply'), findsOneWidget);
   });
+
+  test('scanLibraryDuplicates scans manga with bulk-read chapters even when lastReadChapter is null', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final repo = _FakeMangaBookRepository();
+    final updatesRepo = _FakeUpdatesRepository();
+    final manga = _manga(40, 'Bulk Read Series');
+
+    repo.storedChaptersByManga[40] = [
+      _ch(id: 401, mangaId: 40, number: 5, scanlator: 'Scan A', isRead: true),
+      _ch(id: 402, mangaId: 40, number: 5, scanlator: 'Scan B', isRead: false),
+    ];
+
+    final container = ProviderContainer(
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        mangaBookRepositoryProvider.overrideWithValue(repo),
+        updatesRepositoryProvider.overrideWithValue(updatesRepo),
+        libraryMangaListProvider.overrideWithValue(AsyncData([manga])),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    final markedCount = await container
+        .read(scanlatorAutoReadProvider.notifier)
+        .scanLibraryDuplicates();
+    expect(markedCount, 1);
+    expect(repo.bulkCalls.single.ids, [402]);
+  });
 }

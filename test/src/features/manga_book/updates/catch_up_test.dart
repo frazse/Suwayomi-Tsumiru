@@ -349,6 +349,34 @@ void main() {
       );
       expect(most.caughtUpNewReleases.map((e) => e.manga.id), [2, 1, 3]);
     });
+
+    test('keeps series in Tier 1 via baselineLastReadAt after reading 1 of 2 new chapters', () {
+      final baselineTime = DateTime.fromMillisecondsSinceEpoch(
+        (baseSec - 500) * 1000,
+      );
+      final afterFirstRead = _manga(
+        9,
+        title: 'Two Chapter Drop',
+        totalCount: 12,
+        unreadCount: 1,
+        lastReadAtSec: baseSec - 5,
+        latestFetchedAtSec: baseSec - 100,
+      );
+
+      final withoutBaseline = buildCatchUpSections(
+        libraryMangas: [afterFirstRead],
+      );
+      expect(withoutBaseline.caughtUpNewReleases, isEmpty);
+      expect(withoutBaseline.continueReading.map((e) => e.manga.id), [9]);
+
+      final withBaseline = buildCatchUpSections(
+        libraryMangas: [afterFirstRead],
+        baselineLastReadAt: {9: baselineTime},
+      );
+      expect(withBaseline.caughtUpNewReleases.map((e) => e.manga.id), [9]);
+      expect(withBaseline.caughtUpNewReleases.single.newSinceLastRead, 1);
+      expect(withBaseline.continueReading, isEmpty);
+    });
   });
 
   group('CatchUp category filtering', () {
@@ -1018,6 +1046,348 @@ void main() {
         expect(DualScreenService.instance.focusedManga.value?.id, 301);
       },
     );
+
+    testWidgets(
+      'under GamepadNavigationHost, returning from reader keeps focused item before async refresh and advances to exact next item',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        final prefs = await SharedPreferences.getInstance();
+        DualScreenService.instance.reportFocusedManga(null);
+        addTearDown(() => DualScreenService.instance.reportFocusedManga(null));
+
+        final initialMangas = [
+          for (var i = 0; i < 8; i++)
+            _manga(
+              401 + i,
+              title: 'Catchup Series ${401 + i}',
+              totalCount: 10,
+              unreadCount: 1,
+              lastReadAtSec: baseSec - 300 - i * 10,
+              latestFetchedAtSec: baseSec - 30 - i,
+            ),
+        ];
+        final libraryNotifier = ValueNotifier<List<MangaDto>>(initialMangas);
+
+        final router = GoRouter(
+          initialLocation: '/',
+          routes: [
+            ShellRoute(
+              builder: (context, state, child) =>
+                  GlobalShortcutHost(child: child),
+              routes: [
+                GoRoute(
+                  path: '/',
+                  builder: (context, state) => const Scaffold(body: CatchUpTab()),
+                ),
+                GoRoute(
+                  path: '/reader/:mangaId',
+                  builder: (context, state) => Scaffold(
+                    body: Focus(
+                      focusNode: FocusNode(debugLabel: 'reader-scroll'),
+                      autofocus: true,
+                      child: const Center(child: Text('Simulated Reader')),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              sharedPreferencesProvider.overrideWithValue(prefs),
+              libraryMangaListProvider.overrideWith(
+                (ref) => _listenableValue(ref, libraryNotifier),
+              ),
+              catchUpNewChapterCountsProvider.overrideWith(
+                (ref) async => const {},
+              ),
+            ],
+            child: MaterialApp.router(
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              routerConfig: router,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        FocusNode focusNodeForKey(String keyValue) => tester
+            .widget<MangaCoverGridTile>(find.byKey(ValueKey(keyValue)))
+            .focusNode!;
+
+        // Enable controller/traditional mode via D-pad press, then move focus to 405 (row 2).
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await tester.pumpAndSettle();
+        focusNodeForKey('caught-405').requestFocus();
+        await tester.pumpAndSettle();
+        expect(DualScreenService.instance.focusedManga.value?.id, 405);
+
+        // Push simulated reader route with 'reader-scroll' node focused.
+        router.push('/reader/405');
+        await tester.pumpAndSettle();
+        expect(find.text('Simulated Reader'), findsOneWidget);
+
+        // Press B on gamepad to pop back BEFORE libraryMangaListProvider refreshes.
+        await tester.sendKeyEvent(LogicalKeyboardKey.gameButtonB);
+        await tester.pumpAndSettle();
+
+        // Must still hold 405 (GamepadNavigationHost must NOT jump to 401!).
+        expect(focusNodeForKey('caught-405').hasPrimaryFocus, isTrue);
+        expect(DualScreenService.instance.focusedManga.value?.id, 405);
+
+        // Delayed server refresh arrives after pop with 405 caught up.
+        libraryNotifier.value = [
+          for (final m in initialMangas)
+            if (m.id == 405)
+              _manga(
+                405,
+                title: 'Catchup Series 405',
+                totalCount: 10,
+                unreadCount: 0,
+                lastReadAtSec: baseSec - 5,
+                latestFetchedAtSec: baseSec - 34,
+              )
+            else
+              m,
+        ];
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const ValueKey('caught-405')), findsNothing);
+        expect(focusNodeForKey('caught-406').hasPrimaryFocus, isTrue);
+        expect(DualScreenService.instance.focusedManga.value?.id, 406);
+      },
+    );
+
+    testWidgets(
+      'reading 1 of 2 new chapters keeps manga in Tier 1 and keeps selector on that manga',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        final prefs = await SharedPreferences.getInstance();
+        DualScreenService.instance.reportFocusedManga(null);
+        addTearDown(() => DualScreenService.instance.reportFocusedManga(null));
+
+        final m501 = _manga(
+          501,
+          title: 'One New',
+          totalCount: 10,
+          unreadCount: 1,
+          lastReadAtSec: baseSec - 300,
+          latestFetchedAtSec: baseSec - 30,
+        );
+        final m502 = _manga(
+          502,
+          title: 'Two New Target',
+          totalCount: 12,
+          unreadCount: 2,
+          lastReadAtSec: baseSec - 400,
+          latestFetchedAtSec: baseSec - 40,
+        );
+        final m503 = _manga(
+          503,
+          title: 'Three New',
+          totalCount: 15,
+          unreadCount: 3,
+          lastReadAtSec: baseSec - 500,
+          latestFetchedAtSec: baseSec - 50,
+        );
+        final m599 = _manga(
+          599,
+          title: 'Backlog Continue',
+          totalCount: 25,
+          unreadCount: 8,
+          lastReadAtSec: baseSec - 600,
+          latestFetchedAtSec: baseSec - 900,
+        );
+
+        final libraryNotifier = ValueNotifier<List<MangaDto>>([
+          m501,
+          m502,
+          m503,
+          m599,
+        ]);
+        final countsNotifier = ValueNotifier<Map<int, int>>({502: 2, 503: 3});
+
+        final router = GoRouter(
+          initialLocation: '/',
+          routes: [
+            ShellRoute(
+              builder: (context, state, child) =>
+                  GlobalShortcutHost(child: child),
+              routes: [
+                GoRoute(
+                  path: '/',
+                  builder: (context, state) => const Scaffold(body: CatchUpTab()),
+                ),
+                GoRoute(
+                  path: '/reader/:mangaId',
+                  builder: (context, state) => Scaffold(
+                    body: Focus(
+                      focusNode: FocusNode(debugLabel: 'reader-scroll'),
+                      autofocus: true,
+                      child: const Center(child: Text('Simulated Reader')),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              sharedPreferencesProvider.overrideWithValue(prefs),
+              libraryMangaListProvider.overrideWith(
+                (ref) => _listenableValue(ref, libraryNotifier),
+              ),
+              catchUpNewChapterCountsProvider.overrideWith(
+                (ref) => _listenableValue(ref, countsNotifier),
+              ),
+            ],
+            child: MaterialApp.router(
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              routerConfig: router,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        FocusNode focusNodeForKey(String keyValue) => tester
+            .widget<MangaCoverGridTile>(find.byKey(ValueKey(keyValue)))
+            .focusNode!;
+
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await tester.pumpAndSettle();
+        focusNodeForKey('caught-502').requestFocus();
+        await tester.pumpAndSettle();
+        expect(DualScreenService.instance.focusedManga.value?.id, 502);
+
+        router.push('/reader/502');
+        await tester.pumpAndSettle();
+
+        await tester.sendKeyEvent(LogicalKeyboardKey.gameButtonB);
+        await tester.pumpAndSettle();
+
+        // User read 1 of 2 chapters (now 1 unread left, lastReadAt > latestFetchedAt).
+        libraryNotifier.value = [
+          m501,
+          _manga(
+            502,
+            title: 'Two New Target',
+            totalCount: 12,
+            unreadCount: 1,
+            lastReadAtSec: baseSec - 5,
+            latestFetchedAtSec: baseSec - 40,
+          ),
+          m503,
+          m599,
+        ];
+        countsNotifier.value = {503: 3};
+        await tester.pumpAndSettle();
+
+        // 502 remains in Tier 1 (not demoted to Continue reading) and stays focused!
+        expect(find.byKey(const ValueKey('caught-502')), findsOneWidget);
+        expect(find.byKey(const ValueKey('cont-502')), findsNothing);
+        expect(focusNodeForKey('caught-502').hasPrimaryFocus, isTrue);
+        expect(DualScreenService.instance.focusedManga.value?.id, 502);
+      },
+    );
+
+    testWidgets(
+      'scrolls off-screen target into view when a focused item moves to an off-screen row',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        final prefs = await SharedPreferences.getInstance();
+        DualScreenService.instance.reportFocusedManga(null);
+        addTearDown(() => DualScreenService.instance.reportFocusedManga(null));
+        addTearDown(() {
+          FocusManager.instance.highlightStrategy =
+              FocusHighlightStrategy.automatic;
+        });
+        FocusManager.instance.highlightStrategy =
+            FocusHighlightStrategy.alwaysTraditional;
+
+        // 30 Continue reading items sorted by unread count -> 630 is at the bottom.
+        final initialMangas = [
+          for (var i = 0; i < 30; i++)
+            _manga(
+              601 + i,
+              title: 'Continue ${601 + i}',
+              totalCount: 100,
+              unreadCount: 10 + i,
+              lastReadAtSec: baseSec - 100 - i,
+              latestFetchedAtSec: baseSec - 1000,
+            ),
+        ];
+        final libraryNotifier = ValueNotifier<List<MangaDto>>(initialMangas);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              sharedPreferencesProvider.overrideWithValue(prefs),
+              libraryMangaListProvider.overrideWith(
+                (ref) => _listenableValue(ref, libraryNotifier),
+              ),
+              catchUpNewChapterCountsProvider.overrideWith(
+                (ref) async => const {},
+              ),
+            ],
+            child: MaterialApp(
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              home: const Scaffold(body: CatchUpTab()),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Scroll to the bottom so 630 is visible and 601 is off-screen above.
+        final scrollable = tester.state<ScrollableState>(
+          find
+              .descendant(
+                of: find.byKey(const PageStorageKey('catch-up-scroll')),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        );
+        scrollable.position.jumpTo(scrollable.position.maxScrollExtent);
+        await tester.pumpAndSettle();
+
+        FocusNode focusNodeForKey(String keyValue) => tester
+            .widget<MangaCoverGridTile>(find.byKey(ValueKey(keyValue)))
+            .focusNode!;
+
+        expect(find.byKey(const ValueKey('cont-601')), findsNothing);
+        focusNodeForKey('cont-630').requestFocus();
+        await tester.pumpAndSettle();
+        expect(DualScreenService.instance.focusedManga.value?.id, 630);
+
+        // 630 drops from 39 unread -> 1 unread, jumping to index 0 (off-screen above).
+        libraryNotifier.value = [
+          for (final m in initialMangas)
+            if (m.id == 630)
+              _manga(
+                630,
+                title: 'Continue 630',
+                totalCount: 100,
+                unreadCount: 1,
+                lastReadAtSec: baseSec - 5,
+                latestFetchedAtSec: baseSec - 1000,
+              )
+            else
+              m,
+        ];
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const ValueKey('cont-630')), findsOneWidget);
+        expect(focusNodeForKey('cont-630').hasPrimaryFocus, isTrue);
+        expect(DualScreenService.instance.focusedManga.value?.id, 630);
+      },
+    );
   });
 
   group('resolveCatchUpFocusTarget', () {
@@ -1088,7 +1458,7 @@ void main() {
   });
 }
 
-List<MangaDto> _listenableValue(Ref ref, ValueNotifier<List<MangaDto>> notifier) {
+T _listenableValue<T>(Ref ref, ValueNotifier<T> notifier) {
   void listener() => ref.invalidateSelf();
   notifier.addListener(listener);
   ref.onDispose(() => notifier.removeListener(listener));

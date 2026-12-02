@@ -94,3 +94,10 @@ extension IntExtensions on int? {
     return result;
   }
 }
+
+String? formatChapterReleaseDate(BuildContext context, String? uploadDate) {
+  final ms = int.tryParse(uploadDate ?? '');
+  if (ms == null || ms <= 0) return null;
+  final label = ms.toDaysAgo(context);
+  return label.isEmpty ? null : label;
+}

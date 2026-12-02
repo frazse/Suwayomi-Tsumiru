@@ -130,6 +130,11 @@ final catchUpExcludedCategoriesProvider =
       CatchUpExcludedCategoriesNotifier.new,
     );
 
+/// Tracks pre-session `lastReadAt` timestamps for series actively being
+/// caught up so reading 1 of 2+ newly dropped chapters does not immediately
+/// demote the series out of Tier 1 before all new chapters are read.
+final catchUpBaselinesProvider = Provider<Map<int, DateTime>>((ref) => {});
+
 final catchUpNewChapterCountsProvider = FutureProvider<Map<int, int>>((
   ref,
 ) async {
@@ -137,10 +142,12 @@ final catchUpNewChapterCountsProvider = FutureProvider<Map<int, int>>((
   if (mangas == null || mangas.isEmpty) return const {};
   final excludedCategoryIds = ref.watch(catchUpExcludedCategoriesProvider);
   final defaultCategoryId = ref.watch(settledDefaultCategoryIdProvider) ?? 0;
+  final baselines = ref.read(catchUpBaselinesProvider);
   if (multiUnreadNewReleaseCandidates(
     mangas,
     excludedCategoryIds: excludedCategoryIds,
     defaultCategoryId: defaultCategoryId,
+    baselineLastReadAt: baselines,
   ).isEmpty) {
     return const {};
   }
@@ -151,6 +158,7 @@ final catchUpNewChapterCountsProvider = FutureProvider<Map<int, int>>((
           mangas,
           excludedCategoryIds: excludedCategoryIds,
           defaultCategoryId: defaultCategoryId,
+          baselineLastReadAt: baselines,
         );
   } catch (_) {
     // Fall back to local single-chapter detection when offline or transiently unreachable.
@@ -183,15 +191,40 @@ final catchUpSectionsProvider = Provider<AsyncValue<CatchUpViewData>>((ref) {
   final defaultCategoryId = ref.watch(settledDefaultCategoryIdProvider) ?? 0;
   final countsAsync = ref.watch(catchUpNewChapterCountsProvider);
   final counts = countsAsync.value ?? const <int, int>{};
+  final baselines = ref.read(catchUpBaselinesProvider);
 
   return libraryAsync.whenData((mangas) {
+    final list = mangas ?? const [];
     final sections = buildCatchUpSections(
-      libraryMangas: mangas ?? const [],
+      libraryMangas: list,
       newChaptersSinceLastRead: counts,
       sortMode: sortMode,
       excludedCategoryIds: excludedCategoryIds,
       defaultCategoryId: defaultCategoryId,
+      baselineLastReadAt: baselines,
     );
+
+    final activeMangaIds = <int>{};
+    for (final m in list) {
+      activeMangaIds.add(m.id);
+      if (m.user.unreadCount <= 0 || !m.user.inLibrary) {
+        baselines.remove(m.id);
+      }
+    }
+    baselines.removeWhere((id, _) => !activeMangaIds.contains(id));
+
+    for (final entry in sections.caughtUpNewReleases) {
+      final canPinBaseline =
+          entry.lastReadAt != null &&
+          (entry.wasCaughtUpBeforeNewReleases ||
+              (entry.isRecentInProgress &&
+                  entry.oldUnread <= 1 &&
+                  entry.newSinceLastRead > 0));
+      if (canPinBaseline) {
+        baselines.putIfAbsent(entry.manga.id, () => entry.lastReadAt!);
+      }
+    }
+
     return CatchUpViewData(
       caughtUpNewReleases: sections.caughtUpNewReleases,
       continueReading: sections.continueReading,

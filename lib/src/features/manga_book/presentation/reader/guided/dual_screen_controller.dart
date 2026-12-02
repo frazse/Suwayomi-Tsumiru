@@ -223,6 +223,7 @@ class DualScreenChapterEntry {
     required this.id,
     required this.name,
     this.scanlator,
+    this.releaseDate,
     required this.isRead,
     required this.isBookmarked,
     required this.isDownloaded,
@@ -235,6 +236,7 @@ class DualScreenChapterEntry {
   final int id;
   final String name;
   final String? scanlator;
+  final String? releaseDate;
   final bool isRead;
   final bool isBookmarked;
   final bool isDownloaded;
@@ -247,6 +249,7 @@ class DualScreenChapterEntry {
     'id': id,
     'name': name,
     'scanlator': scanlator,
+    'releaseDate': releaseDate,
     'isRead': isRead,
     'isBookmarked': isBookmarked,
     'isDownloaded': isDownloaded,
