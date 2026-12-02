@@ -274,6 +274,7 @@ enum DBKeys {
   guidedIndicatorBorderThickness('medium'),
   guidedIndicatorColor('theme'),
   dualScreenReader(true),
+  webtoonDualScreenSplit(true),
   panelServerUrl(''),
   pageUpscalerMode('off'),
   gamepadButtonPrompts('auto');

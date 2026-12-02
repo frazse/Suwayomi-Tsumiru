@@ -5,6 +5,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 import 'package:flutter/foundation.dart';
+import 'package:hooks_riverpod/hooks_riverpod.dart' show Notifier, NotifierProvider;
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -196,4 +197,15 @@ class DualScreenReader extends _$DualScreenReader
     with SharedPreferenceClientMixin<bool> {
   @override
   bool? build() => initialize(DBKeys.dualScreenReader);
+}
+
+final webtoonDualScreenSplitProvider =
+    NotifierProvider.autoDispose<WebtoonDualScreenSplit, bool?>(
+      WebtoonDualScreenSplit.new,
+    );
+
+class WebtoonDualScreenSplit extends Notifier<bool?>
+    with SharedPreferenceClientMixin<bool> {
+  @override
+  bool? build() => initialize(DBKeys.webtoonDualScreenSplit);
 }

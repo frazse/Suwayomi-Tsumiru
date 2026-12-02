@@ -4,6 +4,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_hooks/flutter_hooks.dart' hide useTabController;
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_hooks/material_hooks.dart';
@@ -11,19 +12,20 @@ import 'package:material_ui/material_ui.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../../../../../utils/extensions/custom_extensions.dart';
+import '../../../../../../utils/platform/platform_runtime.dart';
 import '../../../../../../widgets/touch_tab_pager.dart';
 import '../../controller/reader_preview_channel.dart';
 import '../../controller/reader_settings_model.dart';
 import 'tabs/custom_filter_tab.dart';
+import 'tabs/dual_screen_tab.dart';
 import 'tabs/general_tab.dart';
-import 'tabs/guided_mode_tab.dart';
 import 'tabs/reading_mode_tab.dart';
 
 part 'reader_settings_dialog.g.dart';
 
 typedef ReaderSettingsPreviewState = ({Color scrim, bool chromeHidden});
 
-/// Live-preview state driven by the sheet's tab: the Custom-filter and Guided
+/// Live-preview state driven by the sheet's tab: the Custom Filter and Dual Screen
 /// tabs clear the scrim and hide the chrome so the page shows live.
 @riverpod
 class ReaderSettingsPreview extends _$ReaderSettingsPreview {
@@ -169,7 +171,11 @@ class ReaderSettingsDialog extends HookConsumerWidget {
                 Tab(text: context.l10n.readerMode),
                 Tab(text: context.l10n.general),
                 Tab(text: context.l10n.customFilter),
-                const Tab(text: 'Guided'),
+                Tab(
+                  text: !kIsWeb && isAndroidRuntime
+                      ? context.l10n.dualScreenTab
+                      : 'Guided',
+                ),
               ],
             ),
             Expanded(
@@ -182,7 +188,7 @@ class ReaderSettingsDialog extends HookConsumerWidget {
                   ),
                   GeneralTab(mangaId: mangaId),
                   CustomFilterTab(mangaId: mangaId),
-                  GuidedModeTab(mangaId: mangaId),
+                  DualScreenTab(mangaId: mangaId),
                 ],
               ),
             ),

@@ -4588,6 +4588,10 @@
   "guidedPanelDirection": "Panel reading order on page",
   "guidedPanelDirectionRTL": "Right to left",
   "guidedPanelDirectionLTR": "Left to right",
-  "dualScreenReader": "Dual-screen page overview",
-  "dualScreenReaderSubtitle": "Show the full page on the secondary bottom screen (e.g. AYN Thor)"
+  "dualScreenTab": "Dual screen",
+  "dualScreenPagedSettings": "Paged and guided reading",
+  "dualScreenReader": "Use second display",
+  "dualScreenReaderSubtitle": "Enable the reader and library features on a connected second display",
+  "webtoonDualScreenSplit": "Split long strips across displays",
+  "webtoonDualScreenSplitSubtitle": "Continue the strip on the second display in Long strip reading mode"
 }

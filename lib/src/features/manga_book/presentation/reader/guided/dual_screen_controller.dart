@@ -17,6 +17,7 @@ const MethodChannel _dualScreenChannel = MethodChannel('tsumiru/dual_screen');
 
 class DualScreenCallbacks {
   const DualScreenCallbacks({
+    this.onWebtoonGesture,
     this.onPanelTapped,
     this.onNext,
     this.onPrevious,
@@ -33,6 +34,7 @@ class DualScreenCallbacks {
     this.onDetailsChapterAction,
   });
 
+  final void Function(String phase, double value)? onWebtoonGesture;
   final ValueChanged<int>? onPanelTapped;
   final VoidCallback? onNext;
   final VoidCallback? onPrevious;
@@ -324,6 +326,7 @@ class DualScreenService {
   final List<DualScreenCallbacks> _callbackStack = [];
   bool _handlerInstalled = false;
   int _activeReaders = 0;
+  int _activeWebtoonReaders = 0;
   int _activeDetails = 0;
   Map<String, Object?>? _deferredLibraryPayload;
   Map<String, Object?>? _deferredDetailsPayload;
@@ -346,6 +349,18 @@ class DualScreenService {
   Future<dynamic> _handleMethodCall(MethodCall call) async {
     if (_callbackStack.isEmpty) return null;
     switch (call.method) {
+      case 'onWebtoonGesture':
+        final args = call.arguments;
+        if (args is Map && args['phase'] is String && args['value'] is num) {
+          final value = (args['value'] as num).toDouble();
+          if (!value.isFinite) return null;
+          for (final callbacks in _callbackStack.reversed) {
+            final handler = callbacks.onWebtoonGesture;
+            if (handler == null) continue;
+            handler(args['phase'] as String, value);
+            break;
+          }
+        }
       case 'onPanelTapped':
         final args = call.arguments;
         if (args is Map) {
@@ -539,13 +554,15 @@ class DualScreenService {
     } catch (_) {}
   }
 
-  void enterReaderMode() {
+  void enterReaderMode({bool webtoonSplit = false}) {
     _activeReaders++;
-    unawaited(setMode('reader'));
+    if (webtoonSplit) _activeWebtoonReaders++;
+    unawaited(setMode(webtoonSplit ? 'webtoonSplit' : 'reader'));
   }
 
-  void exitReaderMode() {
+  void exitReaderMode({bool webtoonSplit = false}) {
     if (_activeReaders > 0) _activeReaders--;
+    if (webtoonSplit && _activeWebtoonReaders > 0) _activeWebtoonReaders--;
     final nextMode = _resolvedFallbackMode();
     if (nextMode == 'details' && _deferredDetailsPayload != null) {
       final payload = _deferredDetailsPayload!;
@@ -583,6 +600,7 @@ class DualScreenService {
   }
 
   String _resolvedFallbackMode() {
+    if (_activeWebtoonReaders > 0) return 'webtoonSplit';
     if (_activeReaders > 0) return 'reader';
     if (_activeDetails > 0) return 'details';
     return 'library';
@@ -705,6 +723,28 @@ class DualScreenService {
     }
     _deferredDetailsPayload = null;
     await _sendDetailsPayload(payload, activateMode: true);
+  }
+
+  Future<void> updateWebtoonSplit({
+    required double fraction,
+    required List<({String path, ContentRect? crop})> pages,
+    required int backgroundColor,
+  }) async {
+    if (!_isAndroid) return;
+    try {
+      await _dualScreenChannel.invokeMethod<void>('updateWebtoonSplit', {
+        'fraction': fraction,
+        'backgroundColor': backgroundColor,
+        'pages': [
+          for (final page in pages)
+            {
+              'path': page.path,
+              if (page.crop case final crop?)
+                'crop': [crop.left, crop.top, crop.right, crop.bottom],
+            },
+        ],
+      });
+    } catch (_) {}
   }
 
   Future<void> updateState({

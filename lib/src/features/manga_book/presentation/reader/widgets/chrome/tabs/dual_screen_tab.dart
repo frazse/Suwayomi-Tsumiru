@@ -13,11 +13,12 @@ import '../../../../../../../utils/extensions/custom_extensions.dart';
 import '../../../../../../../utils/platform/platform_runtime.dart';
 import '../../../../../../../widgets/compact_switch.dart';
 import '../../../../../../settings/presentation/reader/widgets/reader_paged_prefs/panel_server_url_tile.dart';
+import '../../../../../../settings/presentation/reader/widgets/reader_paged_prefs/reader_paged_prefs.dart';
 import '../../../controller/reader_settings_model.dart';
 import '../../../guided/guided_display_settings_controls.dart';
 
-class GuidedModeTab extends ConsumerWidget {
-  const GuidedModeTab({super.key, required this.mangaId});
+class DualScreenTab extends ConsumerWidget {
+  const DualScreenTab({super.key, required this.mangaId});
 
   final int mangaId;
 
@@ -30,6 +31,26 @@ class GuidedModeTab extends ConsumerWidget {
     return ListView(
       primary: false,
       children: [
+        if (!kIsWeb && isAndroidRuntime) ...[
+          CompactSwitchListTile(
+            controlAffinity: ListTileControlAffinity.trailing,
+            title: Text(context.l10n.dualScreenReader),
+            subtitle: Text(context.l10n.dualScreenReaderSubtitle),
+            value: settings.dualScreenReader,
+            onChanged: model.setDualScreenReader,
+          ),
+          CompactSwitchListTile(
+            controlAffinity: ListTileControlAffinity.trailing,
+            title: Text(context.l10n.webtoonDualScreenSplit),
+            subtitle: Text(context.l10n.webtoonDualScreenSplitSubtitle),
+            value: ref.watch(webtoonDualScreenSplitProvider) ?? true,
+            onChanged: settings.dualScreenReader
+                ? ref.read(webtoonDualScreenSplitProvider.notifier).update
+                : null,
+          ),
+          const Divider(height: 1),
+          _SectionLabel(context.l10n.dualScreenPagedSettings),
+        ],
         CompactSwitchListTile(
           controlAffinity: ListTileControlAffinity.trailing,
           title: Text(context.l10n.guidedReading),
@@ -52,14 +73,6 @@ class GuidedModeTab extends ConsumerWidget {
         const Divider(height: 1),
         const GuidedDisplaySettingsControls(),
         const Divider(height: 1),
-        if (!kIsWeb && isAndroidRuntime)
-          CompactSwitchListTile(
-            controlAffinity: ListTileControlAffinity.trailing,
-            title: Text(context.l10n.dualScreenReader),
-            subtitle: Text(context.l10n.dualScreenReaderSubtitle),
-            value: settings.dualScreenReader,
-            onChanged: model.setDualScreenReader,
-          ),
         const PanelServerUrlTile(),
       ],
     );

@@ -61,6 +61,7 @@ import 'infinity_continuous_feedback.dart';
 import 'infinity_continuous_utils.dart';
 import 'measure_size.dart';
 import 'tall_page_image.dart';
+import 'webtoon_split.dart';
 
 /// Pixels to advance this auto-scroll frame. [intervalSeconds] is the pace
 /// setting (seconds to glide one full viewport); [dtMs] is elapsed time since
@@ -1218,6 +1219,28 @@ class MultiChapterContinuousReaderMode extends HookConsumerWidget {
         positionsListener.itemPositions.removeListener(listener);
       };
     }, const []);
+
+    useWebtoonSplit(
+      context: context,
+      ref: ref,
+      enabled:
+          effectiveReaderMode == ReaderMode.webtoon &&
+          !isHorizontal &&
+          !reverse &&
+          (ref.watch(dualScreenReaderProvider) ?? true) &&
+          (ref.watch(webtoonDualScreenSplitProvider) ?? true),
+      positions: positionsListener,
+      scrollController: scrollOffsetController,
+      cropBorders: cropBorders,
+      backgroundColor:
+          (ref.watch(readerBackgroundColorKeyProvider) ??
+                  DBKeys.readerBackgroundColor.initial as ReaderBackgroundColor)
+              .color(context)
+              .toARGB32(),
+      pageAt: (index) => _locate(index, loadedRef.value)?.imageUrl,
+      measuredExtent: (url) => pageHeights.value[url],
+      onDragStart: readerTookOver,
+    );
 
     void jumpToChapterRelative(int chapterIdx) {
       final globalIndex =

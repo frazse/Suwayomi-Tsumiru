@@ -61,7 +61,8 @@ import kotlin.math.min
 enum class DualScreenMode {
     LIBRARY,
     DETAILS,
-    READER
+    READER,
+    WEBTOON_SPLIT
 }
 
 data class NormalizedPanelRect(
@@ -214,6 +215,7 @@ class DualScreenManager(
     private var activityInForeground: Boolean = true
     private var currentMode: DualScreenMode = DualScreenMode.LIBRARY
     private var latestReaderState = DualScreenReaderState()
+    private var latestWebtoonState = WebtoonSplitState()
     private var latestLibraryState = DualScreenLibraryState()
     private var latestDetailsState = DualScreenDetailsState()
 
@@ -476,6 +478,7 @@ class DualScreenManager(
                 val modeStr = call.argument<String>("mode") ?: "library"
                 currentMode = when (modeStr) {
                     "reader" -> DualScreenMode.READER
+                    "webtoonSplit" -> DualScreenMode.WEBTOON_SPLIT
                     "details" -> DualScreenMode.DETAILS
                     else -> DualScreenMode.LIBRARY
                 }
@@ -485,6 +488,25 @@ class DualScreenManager(
                     if (currentMode == DualScreenMode.READER) {
                         loadBitmapIfNeeded(latestReaderState)
                     }
+                }
+                result.success(null)
+            }
+            "updateWebtoonSplit" -> {
+                if (currentMode == DualScreenMode.WEBTOON_SPLIT) {
+                    val pages = call.argument<List<Map<String, Any>>>("pages").orEmpty().mapNotNull { page ->
+                        val path = page["path"] as? String ?: return@mapNotNull null
+                        val crop = (page["crop"] as? List<*>)?.mapNotNull { (it as? Number)?.toInt() }
+                        WebtoonSplitPage(
+                            path,
+                            if (crop?.size == 4) Rect(crop[0], crop[1], crop[2], crop[3]) else null,
+                        )
+                    }
+                    latestWebtoonState = WebtoonSplitState(
+                        fraction = call.argument<Number>("fraction")?.toFloat() ?: 0f,
+                        pages = pages,
+                        backgroundColor = call.argument<Number>("backgroundColor")?.toInt() ?: Color.BLACK,
+                    )
+                    presentation?.updateWebtoonState(latestWebtoonState)
                 }
                 result.success(null)
             }
@@ -565,6 +587,11 @@ class DualScreenManager(
             val next = ReaderDualScreenPresentation(
                 outerContext = activity,
                 display = display,
+                onWebtoonGesture = { phase, value ->
+                    if (currentMode == DualScreenMode.WEBTOON_SPLIT) {
+                        channel.invokeMethod("onWebtoonGesture", mapOf("phase" to phase, "value" to value))
+                    }
+                },
                 onPanelTapped = { index ->
                     mainHandler.post {
                         channel.invokeMethod("onPanelTapped", mapOf("panelIndex" to index))
@@ -643,6 +670,7 @@ class DualScreenManager(
             next.updateLibraryState(latestLibraryState)
             next.updateDetailsState(latestDetailsState)
             next.updateReaderState(latestReaderState)
+            next.updateWebtoonState(latestWebtoonState)
             next.setMode(currentMode)
             presentation = next
             if (currentMode == DualScreenMode.READER) {
@@ -800,6 +828,7 @@ class DualScreenManager(
 class ReaderDualScreenPresentation(
     outerContext: Context,
     display: Display,
+    onWebtoonGesture: (String, Float) -> Unit,
     onPanelTapped: (Int) -> Unit,
     onNavigate: (String) -> Unit,
     onToggleGuided: () -> Unit,
@@ -841,6 +870,8 @@ class ReaderDualScreenPresentation(
         onToggleGuided = onToggleGuided
     )
 
+    private val webtoonView = BottomWebtoonSplitView(context, onWebtoonGesture)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // FLAG_NOT_FOCUSABLE prevents the secondary presentation from stealing
@@ -876,6 +907,13 @@ class ReaderDualScreenPresentation(
                     ViewGroup.LayoutParams.MATCH_PARENT
                 )
             )
+            addView(
+                webtoonView,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
         }
         setContentView(rootContainer)
         setMode(DualScreenMode.LIBRARY)
@@ -885,6 +923,7 @@ class ReaderDualScreenPresentation(
         libraryView.visibility = if (mode == DualScreenMode.LIBRARY) View.VISIBLE else View.GONE
         detailsView.visibility = if (mode == DualScreenMode.DETAILS) View.VISIBLE else View.GONE
         overviewView.visibility = if (mode == DualScreenMode.READER) View.VISIBLE else View.GONE
+        webtoonView.visibility = if (mode == DualScreenMode.WEBTOON_SPLIT) View.VISIBLE else View.GONE
     }
 
     fun updateLibraryState(state: DualScreenLibraryState) {
@@ -897,6 +936,10 @@ class ReaderDualScreenPresentation(
 
     fun updateReaderState(state: DualScreenReaderState) {
         overviewView.updateState(state)
+    }
+
+    internal fun updateWebtoonState(state: WebtoonSplitState) {
+        webtoonView.updateState(state)
     }
 
     fun setPageBitmap(key: String?, bitmap: Bitmap?) {
