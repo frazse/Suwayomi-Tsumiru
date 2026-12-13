@@ -7,9 +7,13 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../constants/db_keys.dart';
 import '../constants/enum.dart';
+import '../features/about/data/hosted_web_update.dart';
 import '../features/about/presentation/about/about_screen.dart';
+import '../features/account/data/signed_out.dart';
 import '../features/account/presentation/account_codes_screen.dart';
 import '../features/account/presentation/manage_users_screen.dart';
+import '../features/auth/data/auth_recovery_target.dart';
+import '../features/auth/presentation/hosted_login_screen.dart';
 import '../features/browse_center/domain/source/source_model.dart';
 import '../features/browse_center/presentation/browse/browse_screen.dart';
 import '../features/browse_center/presentation/extension/extension_info_screen.dart';
@@ -50,6 +54,7 @@ import '../features/settings/presentation/browse/browse_settings_screen.dart';
 import '../features/settings/presentation/connection/connection_screen.dart';
 import '../features/settings/presentation/downloads/downloads_settings_screen.dart';
 import '../features/settings/presentation/general/general_screen.dart';
+import '../features/settings/presentation/general/widgets/start_screen_tile.dart';
 import '../features/settings/presentation/library/library_settings_screen.dart';
 import '../features/settings/presentation/more/more_screen.dart';
 import '../features/settings/presentation/notifications/notifications_settings_screen.dart';
@@ -107,6 +112,8 @@ abstract class Routes {
   static const downloads = '/downloads';
 
   static const history = 'history';
+  static const moreUpdates = 'updates';
+  static const moreDownloads = 'downloads';
 
   static const extensionRoute = '/extension';
   static const migrate = '/migrate';
@@ -156,6 +163,7 @@ abstract class Routes {
   static const recommends = '/recommends/:mangaId';
   static const recommendsBrowse = '/recommends/:mangaId/:providerName';
   static const onboarding = '/onboarding';
+  static const login = '/login';
 
   static const migrationGlobalSearch = '/migration/global-search';
   static const migrationBulkConfig = '/migration/bulk-config';
@@ -171,33 +179,76 @@ void routeAfterIdentityChange(String location) {
   _pendingRouteAfterIdentityChange = location;
 }
 
+String startScreenLocation(StartScreen screen) => switch (screen) {
+  StartScreen.library => const LibraryRoute(categoryId: 0).location,
+  StartScreen.updates => const UpdatesRoute().location,
+  StartScreen.history => const HistoryTabRoute().location,
+  StartScreen.browse => const BrowseSourceRoute().location,
+  StartScreen.downloads => const DownloadsRoute().location,
+};
+
 @riverpod
 GoRouter routerConfig(Ref ref) {
+  String configuredStartLocation() =>
+      startScreenLocation(ref.read(startScreenProvider) ?? StartScreen.library);
   final shellState = ref.read(navigationShellStateProvider);
   ref.onDispose(() => shellState.shell = null);
+  final hostedLoginRefresh = ValueNotifier<bool>(
+    ref.read(hostedUiLoginRequiredProvider),
+  );
+  ref.listen<bool>(
+    hostedUiLoginRequiredProvider,
+    (_, next) => hostedLoginRefresh.value = next,
+  );
+  ref.onDispose(hostedLoginRefresh.dispose);
   final router = GoRouter(
-    routes: $appRoutes,
+    routes: [
+      ...$appRoutes,
+      GoRoute(
+        path: Routes.login,
+        parentNavigatorKey: rootNavigatorKey,
+        builder: (context, state) => const HostedLoginScreen(),
+      ),
+    ],
+    refreshListenable: hostedLoginRefresh,
     debugLogDiagnostics: true,
-    initialLocation: const LibraryRoute(categoryId: 0).location,
+    initialLocation: configuredStartLocation(),
     navigatorKey: rootNavigatorKey,
     redirect: (context, state) {
-      final complete = ref.read(onboardingCompleteProvider) ?? false;
+      final complete =
+          ref.read(hostedWebProvider) ||
+          (ref.read(onboardingCompleteProvider) ?? false);
       final atOnboarding =
           state.matchedLocation == const OnboardingRoute().location;
       if (!complete && !atOnboarding) return const OnboardingRoute().location;
       if (complete && atOnboarding) {
-        return const LibraryRoute(categoryId: 0).location;
+        return configuredStartLocation();
+      }
+      final needsHostedLogin = ref.read(hostedUiLoginRequiredProvider);
+      final atLogin = state.matchedLocation == Routes.login;
+      if (needsHostedLogin) {
+        if (ref.read(signedOutProvider)) {
+          _pendingRouteAfterIdentityChange = null;
+        } else if (!atLogin) {
+          _pendingRouteAfterIdentityChange ??= state.uri.toString();
+        }
+        return atLogin ? null : Routes.login;
       }
       final pending = _pendingRouteAfterIdentityChange;
       if (pending != null) {
         _pendingRouteAfterIdentityChange = null;
-        if (state.matchedLocation != pending) return pending;
+        if (state.matchedLocation != pending && pending != Routes.login) {
+          return pending;
+        }
+      }
+      if (atLogin) {
+        return configuredStartLocation();
       }
       // Redirect /more only when the desktop sidebar shows its Settings foot.
       if (state.matchedLocation == const MoreRoute().location &&
           context.usesDesktopShell &&
           context.windowSizeClass >= WindowSizeClass.expanded) {
-        return const LibraryRoute(categoryId: 0).location;
+        return configuredStartLocation();
       }
       return null;
     },
@@ -268,6 +319,8 @@ GoRouter routerConfig(Ref ref) {
               path: Routes.more,
               routes: [
                 TypedGoRoute<HistoryRoute>(path: Routes.history),
+                TypedGoRoute<MoreUpdatesRoute>(path: Routes.moreUpdates),
+                TypedGoRoute<MoreDownloadsRoute>(path: Routes.moreDownloads),
                 TypedShellRoute<SettingsWindowShellRoute>(
                   routes: [
                     TypedGoRoute<AboutRoute>(path: Routes.about),

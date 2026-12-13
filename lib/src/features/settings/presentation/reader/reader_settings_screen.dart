@@ -20,10 +20,12 @@ import '../../../../widgets/compact_switch.dart';
 import '../../../../widgets/desktop/desktop_page_frame.dart';
 import '../../../../widgets/desktop/desktop_top_bar.dart';
 import '../../../../widgets/shell/detail_navigation_shell_screen.dart';
+import '../../../manga_book/presentation/reader/controller/reader_load_ahead.dart';
 import '../../../manga_book/presentation/reader/guided/guided_display_settings_controls.dart';
 import '../../../manga_book/presentation/reader/upscaler/page_upscaler_provider.dart';
 import '../../search/settings_search_registry.dart';
 import '../../widgets/settings_group_card/settings_group_card.dart';
+import '../appearance/widgets/eink_mode/eink_mode_settings.dart';
 import 'widgets/long_strip_width_limit_slider/long_strip_width_limit_slider.dart';
 import 'widgets/reader_feedback_toasts_tile/reader_feedback_toasts_tile.dart';
 import 'widgets/reader_force_horizontal_seekbar_tile/reader_force_horizontal_seekbar_tile.dart';
@@ -37,6 +39,7 @@ import 'widgets/reader_mode_tile/reader_mode_tile.dart';
 import 'widgets/reader_mouse_scroll_speed_slider/reader_mouse_scroll_speed_slider.dart';
 import 'widgets/reader_navigation_layout_tile/reader_navigation_layout_tile.dart';
 import 'widgets/reader_padding_slider/reader_padding_slider.dart';
+import 'widgets/reader_page_gap_slider/reader_page_gap_slider.dart';
 import 'widgets/reader_paged_prefs/panel_server_url_tile.dart';
 import 'widgets/reader_paged_prefs/reader_paged_prefs.dart';
 import 'widgets/reader_pinch_to_zoom/reader_pinch_to_zoom.dart';
@@ -58,6 +61,7 @@ class ReaderSettingsScreen extends ConsumerWidget {
         .ifNull(false);
     final fullscreen = ref.watch(readerFullscreenProvider).ifNull(true);
     final flash = ref.watch(flashOnPageChangeProvider).ifNull(false);
+    final hasNativeRefresh = ref.watch(einkNativeRefreshActiveProvider);
     final splitPaged = ref.watch(dualPageSplitPagedProvider).ifNull(false);
     final rotateWide = ref.watch(rotateWidePagesProvider).ifNull(false);
     final disableZoomIn = ref.watch(disableZoomInProvider).ifNull(false);
@@ -251,7 +255,7 @@ class ReaderSettingsScreen extends ConsumerWidget {
                             .update,
                       ),
                     ),
-                    if (flash) ...[
+                    if (flash && !hasNativeRefresh)
                       SettingsHighlightTarget(
                         id: 'flashDuration',
                         child: _IntSliderTile(
@@ -268,6 +272,7 @@ class ReaderSettingsScreen extends ConsumerWidget {
                               .update,
                         ),
                       ),
+                    if (flash)
                       SettingsHighlightTarget(
                         id: 'flashEvery',
                         child: _IntSliderTile(
@@ -283,6 +288,7 @@ class ReaderSettingsScreen extends ConsumerWidget {
                               .update,
                         ),
                       ),
+                    if (flash && !hasNativeRefresh)
                       SettingsHighlightTarget(
                         id: 'flashWith',
                         child: _EnumChips<FlashColor>(
@@ -295,7 +301,6 @@ class ReaderSettingsScreen extends ConsumerWidget {
                           onSelected: setEnum(flashColorKeyProvider.notifier),
                         ),
                       ),
-                    ],
                   ],
                 ),
 
@@ -326,6 +331,22 @@ class ReaderSettingsScreen extends ConsumerWidget {
                       id: 'feedbackToasts',
                       child: ReaderFeedbackToastsTile(),
                     ),
+                    if (supportsLoadAheadOnlyOverWifi())
+                      SettingsHighlightTarget(
+                        id: 'loadAheadOnlyOverWifi',
+                        child: _BoolTile(
+                          title: context.l10n.loadAheadOnlyOverWifi,
+                          subtitle: context.l10n.loadAheadOnlyOverWifiSubtitle,
+                          value: ref
+                              .watch(readerLoadAheadOnlyOverWifiProvider)
+                              .ifNull(true),
+                          onChanged: ref
+                              .read(
+                                readerLoadAheadOnlyOverWifiProvider.notifier,
+                              )
+                              .update,
+                        ),
+                      ),
                   ],
                 ),
 
@@ -630,6 +651,13 @@ class ReaderSettingsScreen extends ConsumerWidget {
                         ),
                       ),
                     ),
+                    if ((enumOf(readerModeKeyProvider) ??
+                            ReaderMode.singleHorizontalRTL) ==
+                        ReaderMode.continuousVertical)
+                      const SettingsHighlightTarget(
+                        id: 'pageGap',
+                        child: ReaderPageGapSlider(),
+                      ),
                     // Original-size pages never widen, so a width cap has no effect.
                     SettingsHighlightTarget(
                       id: 'longStripWidthLimit',

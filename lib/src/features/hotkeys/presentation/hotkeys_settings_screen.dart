@@ -4,6 +4,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../l10n/generated/app_localizations.dart';
@@ -129,8 +130,14 @@ class HotkeysSettingsScreen extends StatelessWidget {
       SettingsGroupHeading(label: l.hotkeysReaderSection),
       SettingsGroupCard(
         children: [
-          for (final h in readerHotkeyDisplays)
-            _HotkeyRow(label: h.label(l), chords: [h.displayKeys]),
+          for (final h in readerHotkeyDisplaysForPlatform(
+            isMacOSRuntime ? TargetPlatform.macOS : defaultTargetPlatform,
+            isDesktopTarget: isDesktopTarget,
+          ))
+            _HotkeyRow(
+              label: h.label(l),
+              chords: [h.displayKeys, ...h.additionalChords],
+            ),
         ],
       ),
     ];

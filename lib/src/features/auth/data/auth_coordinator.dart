@@ -18,6 +18,8 @@ import '../../../global_providers/global_providers.dart';
 import '../../../graphql/__generated__/schema.graphql.dart'
     show Input$LoginInput, Input$RefreshTokenInput;
 import '../../../utils/crash/diagnostics.dart';
+import '../../../utils/network/first_endpoint_selection.dart';
+import '../../../utils/network/graphql_errors.dart';
 import '../../../utils/platform/web_auth_mode.dart';
 import '../../account/data/account_notice.dart';
 import '../../account/data/account_session_repository.dart';
@@ -29,6 +31,7 @@ import '../../onboarding/data/server_resolver.dart'
 import '../../settings/presentation/general/timeout_settings/timeout_settings_section.dart';
 import '../../settings/presentation/server/widget/credential_popup/credentials_popup.dart';
 import 'auth_credentials_store.dart';
+import 'auth_recovery_target.dart';
 import 'auth_state.dart';
 import 'basic_credentials_rejected.dart';
 import 'credential_snapshot.dart';
@@ -111,7 +114,8 @@ TestConnectionFailure classifyAuthError(Object e) {
       msg.contains(' ssl')) {
     return const TestConnectionFailure(TestConnectionFailureKind.tls);
   }
-  if (msg.contains('socket') ||
+  if (isConnectionError(e) ||
+      msg.contains('socket') ||
       msg.contains('timeout') ||
       msg.contains('host') ||
       msg.contains('connection')) {
@@ -190,10 +194,24 @@ String describeTokenExpiry(String? token, {DateTime? now}) {
 }
 
 /// Caps diagnostics at the error's first line to avoid logging entire server stack traces.
+/// The server's hostname is masked: users paste these logs into issues.
 String describeDiagnosticError(Object error) {
-  final first = error.toString().split('\n').first.trim();
+  final full = error.toString();
+  var first = full.split('\n').first.trim();
+  final host = _errorHost(full);
+  if (host != null) first = first.replaceAll(host, '<host>');
   final text = first.length > 160 ? '${first.substring(0, 160)}…' : first;
   return '${error.runtimeType}: $text';
+}
+
+String? _errorHost(String message) {
+  final uri = RegExp(r'uri=(\S+?)[,)\s]').firstMatch('$message ')?.group(1);
+  final fromUri = uri == null ? null : Uri.tryParse(uri)?.host;
+  if (fromUri != null && fromUri.isNotEmpty) return fromUri;
+  return RegExp(
+        r"Failed host lookup: '([^']+)'",
+      ).firstMatch(message)?.group(1) ??
+      RegExp(r'host: ([^,\s]+)').firstMatch(message)?.group(1);
 }
 
 Expando<Completer<RefreshOutcome>> _refreshInFlight = Expando();
@@ -522,6 +540,7 @@ class AuthCoordinator extends _$AuthCoordinator {
       );
       await ref.read(accountNoticeProvider.notifier).set(null);
       ref.read(needsReauthProvider.notifier).set(false);
+      ref.read(authRecoveryTargetProvider.notifier).set(null);
     }, expectedEpoch: forEpoch);
   }
 
@@ -540,7 +559,7 @@ class AuthCoordinator extends _$AuthCoordinator {
     }
     final inFlight = _refreshInFlight[store];
     if (inFlight != null) {
-      recordDiagnostic(
+      recordDetail(
         '[${DateTime.now().toIso8601String()}] auth-refresh: '
         'trigger=$trigger joined-in-flight\n',
       );
@@ -550,7 +569,7 @@ class AuthCoordinator extends _$AuthCoordinator {
     final completer = Completer<RefreshOutcome>();
     _refreshInFlight[store] = completer;
     try {
-      final outcome = await _refreshAcrossHandover(store, gqlClient);
+      final outcome = await _refreshAcrossHandover(store, gqlClient, trigger);
       recordDiagnostic(
         '[${DateTime.now().toIso8601String()}] auth-refresh: '
         'trigger=$trigger ${describeRefreshOutcome(outcome)}\n',
@@ -580,9 +599,24 @@ class AuthCoordinator extends _$AuthCoordinator {
   Future<RefreshOutcome> _refreshAcrossHandover(
     AuthCredentialsStore store,
     GraphQLClient gqlClient,
+    String trigger,
   ) async {
     final session = store.sessionEpoch;
     final handovers = store.handovers;
+    // A refresh due at launch: the first endpoint selection may hand over to
+    // another address, which would discard an attempt begun before it.
+    final selection = ref.read(firstEndpointSelectionProvider).pending;
+    if (selection != null) {
+      try {
+        await selection.timeout(kFirstSelectionBudget, onTimeout: () {});
+      } catch (_) {}
+      if (!ref.mounted || store.sessionEpoch != session) {
+        return RefreshOutcome.transientFailure(
+          StateError('Authentication session changed'),
+        );
+      }
+    }
+    final watch = Stopwatch()..start();
     final outcome = await _refreshUiAccessTokenImpl(gqlClient);
     if (outcome is! RefreshTransientFailure) return outcome;
     final handedOver =
@@ -595,6 +629,13 @@ class AuthCoordinator extends _$AuthCoordinator {
         !store.sessionAdmitted) {
       return outcome;
     }
+    // Only the retry's outcome is logged otherwise: this attempt's time
+    // would show as an unexplained gap.
+    recordDiagnostic(
+      '[${DateTime.now().toIso8601String()}] auth-refresh: '
+      'trigger=$trigger retry=handover firstMs=${watch.elapsedMilliseconds} '
+      'first-${describeRefreshOutcome(outcome)}\n',
+    );
     return _refreshUiAccessTokenImpl(
       ref.read(unauthenticatedGraphQlClientProvider),
     );

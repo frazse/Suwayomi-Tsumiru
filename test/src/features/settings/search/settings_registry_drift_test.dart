@@ -21,9 +21,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:graphql/client.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:tsumiru/src/constants/app_theme.dart';
 import 'package:tsumiru/src/constants/db_keys.dart';
+import 'package:tsumiru/src/constants/enum.dart';
+import 'package:tsumiru/src/features/about/presentation/about/about_screen.dart';
+import 'package:tsumiru/src/features/about/presentation/about/controllers/about_controller.dart';
 import 'package:tsumiru/src/features/account/data/account_providers.dart';
 import 'package:tsumiru/src/features/account/data/account_repository.dart';
 import 'package:tsumiru/src/features/account/domain/account_access.dart';
@@ -60,6 +64,7 @@ import 'package:tsumiru/src/features/settings/presentation/notifications/notific
 import 'package:tsumiru/src/features/settings/presentation/reader/reader_settings_screen.dart';
 import 'package:tsumiru/src/features/settings/presentation/reader/widgets/reader_force_horizontal_seekbar_tile/reader_force_horizontal_seekbar_tile.dart';
 import 'package:tsumiru/src/features/settings/presentation/reader/widgets/reader_general_prefs/reader_general_prefs.dart';
+import 'package:tsumiru/src/features/settings/presentation/reader/widgets/reader_mode_tile/reader_mode_tile.dart';
 import 'package:tsumiru/src/features/settings/presentation/reader/widgets/reader_paged_prefs/reader_paged_prefs.dart';
 import 'package:tsumiru/src/features/settings/presentation/reader/widgets/reader_volume_tap_tile/reader_volume_tap_tile.dart';
 import 'package:tsumiru/src/features/settings/presentation/server/data/graphql/__generated__/web_interface.graphql.dart';
@@ -284,6 +289,37 @@ void _expectIdsMatchRegistry(
 
 void main() {
   group('settings registry drift guard', () {
+    for (final width in [400.0, 1200.0]) {
+      testWidgets(
+        'Appearance matches visible registry entries at width $width',
+        variant: const TargetPlatformVariant({
+          TargetPlatform.android,
+          TargetPlatform.linux,
+        }),
+        (tester) async {
+          tester.view.physicalSize = Size(width, 10000);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.reset);
+          late List<SettingsSearchEntry> visibleEntries;
+          await _pumpScreen(
+            tester,
+            await _container(
+              extra: [appThemeKeyProvider.overrideWith(_CustomTheme.new)],
+            ),
+            Consumer(
+              builder: (context, ref, _) {
+                visibleEntries = appearanceSettingsSearchEntries
+                    .where((entry) => entry.visible(ref, context))
+                    .toList();
+                return const AppearanceScreen();
+              },
+            ),
+          );
+          _expectIdsMatchRegistry(tester, visibleEntries);
+        },
+      );
+    }
+
     testWidgets('every screen matches its registry entries', (tester) async {
       // Long pages build their rows lazily; a tall surface mounts them all.
       tester.view.physicalSize = const Size(800, 10000);
@@ -303,21 +339,23 @@ void main() {
         await tester.pumpWidget(const SizedBox.shrink());
       }
 
-      // Lock to portrait exists only on phone-sized screens.
+      // The two portrait options have mutually exclusive viewport gates.
       tester.view.physicalSize = const Size(400, 10000);
       await pumpAndCheck(
         await _container(),
         const GeneralScreen(),
-        generalSettingsSearchEntries,
+        generalSettingsSearchEntries
+            .where((entry) => entry.id != 'hideStatusBarLargePortrait')
+            .toList(),
       );
-      tester.view.physicalSize = const Size(800, 10000);
 
+      tester.view.physicalSize = const Size(800, 10000);
       await pumpAndCheck(
-        await _container(
-          extra: [appThemeKeyProvider.overrideWith(_CustomTheme.new)],
-        ),
-        const AppearanceScreen(),
-        appearanceSettingsSearchEntries,
+        await _container(),
+        const GeneralScreen(),
+        generalSettingsSearchEntries
+            .where((entry) => entry.id != 'lockToPortrait')
+            .toList(),
       );
 
       final dummyLink = HttpLink('http://localhost/');
@@ -364,6 +402,10 @@ void main() {
       readerContainer
           .read(forceHorizontalSeekbarProvider.notifier)
           .update(false);
+      // The page-gap row only renders for Long strip with gaps.
+      readerContainer
+          .read(readerModeKeyProvider.notifier)
+          .update(ReaderMode.continuousVertical);
       readerContainer.read(readerFullscreenProvider.notifier).update(true);
       readerContainer.read(flashOnPageChangeProvider.notifier).update(true);
       readerContainer.read(dualPageSplitPagedProvider.notifier).update(true);
@@ -678,6 +720,25 @@ void main() {
         ),
         const TrackingSettingsScreen(),
         trackingSettingsSearchEntries,
+      );
+
+      await pumpAndCheck(
+        await _container(
+          extra: [
+            aboutProvider.overrideWith((ref) async => null),
+            aboutWebUIProvider.overrideWith((ref) async => null),
+            packageInfoProvider.overrideWithValue(
+              PackageInfo(
+                appName: 'Tsumiru',
+                packageName: 'org.suwayomi.tsumiru',
+                version: '1.7.0',
+                buildNumber: '5008',
+              ),
+            ),
+          ],
+        ),
+        const AboutScreen(),
+        aboutSettingsSearchEntries,
       );
     });
   });

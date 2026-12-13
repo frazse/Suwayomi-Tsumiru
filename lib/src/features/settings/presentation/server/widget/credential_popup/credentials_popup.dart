@@ -4,6 +4,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
+import 'package:flutter/services.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:gap/gap.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -13,6 +14,7 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 import '../../../../../../constants/db_keys.dart';
 import '../../../../../../constants/endpoints.dart';
 import '../../../../../../constants/enum.dart';
+import '../../../../../../features/account/data/signed_out.dart';
 import '../../../../../../features/auth/data/auth_coordinator.dart';
 import '../../../../../../features/auth/data/auth_credentials_store.dart';
 import '../../../../../../features/auth/data/credential_snapshot.dart';
@@ -54,6 +56,9 @@ class Credentials extends _$Credentials {
         await vault.update({kBasicCredentialsKey: null}, prefs);
         return;
       }
+      if (value != null) {
+        await ref.read(signedOutProvider.notifier).set(false);
+      }
       state = AsyncData(value);
     }, forEpoch: forEpoch);
   }
@@ -86,6 +91,9 @@ class CredentialsPopup extends HookConsumerWidget {
           ),
           username: username.text,
           password: password.text,
+          onAuthenticated: () {
+            if (context.mounted) TextInput.finishAutofillContext();
+          },
         );
         if (context.mounted) Navigator.pop(context);
       } catch (e) {
@@ -100,40 +108,49 @@ class CredentialsPopup extends HookConsumerWidget {
       title: Text(context.l10n.credentials),
       content: Form(
         key: formKey,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextFormField(
-              controller: username,
-              validator: (value) =>
-                  value.isBlank ? (context.l10n.errorUserName) : null,
-              textInputAction: TextInputAction.next,
-              decoration: InputDecoration(
-                hintText: context.l10n.userName,
-                border: const OutlineInputBorder(),
+        child: AutofillGroup(
+          onDisposeAction: AutofillContextAction.cancel,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextFormField(
+                controller: username,
+                autocorrect: false,
+                enableSuggestions: false,
+                autofillHints: const [AutofillHints.username],
+                validator: (value) =>
+                    value.isBlank ? (context.l10n.errorUserName) : null,
+                textInputAction: TextInputAction.next,
+                decoration: InputDecoration(
+                  hintText: context.l10n.userName,
+                  border: const OutlineInputBorder(),
+                ),
               ),
-            ),
-            const Gap(4),
-            TextFormField(
-              controller: password,
-              validator: (value) =>
-                  value.isBlank ? (context.l10n.errorPassword) : null,
-              obscureText: true,
-              textInputAction: TextInputAction.done,
-              onFieldSubmitted: (_) => doSave(),
-              decoration: InputDecoration(
-                hintText: context.l10n.password,
-                border: const OutlineInputBorder(),
+              const Gap(4),
+              TextFormField(
+                controller: password,
+                autocorrect: false,
+                enableSuggestions: false,
+                autofillHints: const [AutofillHints.password],
+                validator: (value) =>
+                    value.isBlank ? (context.l10n.errorPassword) : null,
+                obscureText: true,
+                textInputAction: TextInputAction.done,
+                onFieldSubmitted: (_) => doSave(),
+                decoration: InputDecoration(
+                  hintText: context.l10n.password,
+                  border: const OutlineInputBorder(),
+                ),
               ),
-            ),
-            if (error.value != null) ...[
-              const Gap(8),
-              Text(
-                error.value!,
-                style: TextStyle(color: context.theme.colorScheme.error),
-              ),
+              if (error.value != null) ...[
+                const Gap(8),
+                Text(
+                  error.value!,
+                  style: TextStyle(color: context.theme.colorScheme.error),
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
       actions: [

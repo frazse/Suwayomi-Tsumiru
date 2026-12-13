@@ -9,6 +9,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -63,6 +64,10 @@ class DownloadTaskHandler extends TaskHandler {
 
   final Set<int> _cancelled = <int>{};
 
+  // Chapters this run finished, by generation. Until the app publishes one it
+  // still lists it as pending, and its next merge would download it again.
+  final Map<int, int> _downloadedGen = <int, int>{};
+
   int _total = 0;
 
   int _done = 0;
@@ -113,6 +118,7 @@ class DownloadTaskHandler extends TaskHandler {
     try {
       final crashLogPath = await initCrashLog();
       setDiagnosticSink((line) => writeCrashLog(crashLogPath, line));
+      setDetailedDiagnostics(detailedCrashLogEnabled(crashLogPath));
     } catch (_) {}
     await RecordSeal.load(kSecureStorage);
     final raw = await FlutterForegroundTask.getData<String>(key: kWorkOrderKey);
@@ -158,7 +164,7 @@ class DownloadTaskHandler extends TaskHandler {
         );
         if (current == null ||
             current.attemptId != order.attemptId ||
-            !await _controlsAllow(current)) {
+            !await _controlsAllow(current, admission: true)) {
           return null;
         }
         if (_stopping || !_ownsLock) return null;
@@ -187,7 +193,7 @@ class DownloadTaskHandler extends TaskHandler {
     _record = order.auth;
     _broker = _buildBroker();
     _serverBase = await pickBackgroundServerBase(
-      active: order.serverBase,
+      fallback: order.serverBase,
       lanUrl: order.lanUrl,
       externalUrl: order.externalUrl,
       source: 'download',
@@ -251,6 +257,7 @@ class DownloadTaskHandler extends TaskHandler {
         final id = data['chapterId'] as int;
         final generation = data['gen'] as int? ?? 0;
         if (generation < (_genOf[id] ?? 0)) break;
+        if (_downloadedGen[id] == generation) break;
         if (id == _inFlight) break; // already downloading — don't double-queue
         // A newer-generation add supersedes prior cancellation and must stamp its own events.
         _cancelled.remove(id);
@@ -276,6 +283,16 @@ class DownloadTaskHandler extends TaskHandler {
     }
   }
 
+  @visibleForTesting
+  void markDownloadedForTest(int chapterId, int generation) {
+    _mangaOf[chapterId] ??= 0;
+    _genOf[chapterId] = generation;
+    _downloadedGen[chapterId] = generation;
+  }
+
+  @visibleForTesting
+  Set<int> get queueForTest => Set.unmodifiable(_queue);
+
   @override
   void onRepeatEvent(DateTime timestamp) {}
 
@@ -300,11 +317,17 @@ class DownloadTaskHandler extends TaskHandler {
     }
   }
 
-  Future<bool> _controlsAllow(BackgroundWorkOrder order) async {
+  /// [admission] is the start of a work order: the launch hold refuses it,
+  /// while a run already under way ignores the hold and keeps going.
+  Future<bool> _controlsAllow(
+    BackgroundWorkOrder order, {
+    bool admission = false,
+  }) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.reload();
     final controls = CatchupStateStore(prefs);
-    if (controls.paused ||
+    if ((admission && controls.launchHold) ||
+        controls.paused ||
         (order.catalogServerId != null &&
             controls.downloadPermissionPaused(order.catalogServerId!)) ||
         !controls.identityAuthorized ||
@@ -497,6 +520,7 @@ class DownloadTaskHandler extends TaskHandler {
         generation: generation,
       );
       _done++;
+      if (status == 'downloaded') _downloadedGen[chapterId] = generation;
     }
     _afterChapter(chapterId, status, offlineReason: outcome.offlineReason);
     return status == 'offline' || status == 'authFailed';
@@ -593,7 +617,7 @@ class DownloadTaskHandler extends TaskHandler {
     final order = _order;
     if (order == null || _paused || _stopping) return false;
     final next = await pickBackgroundServerBase(
-      active: order.serverBase,
+      fallback: order.serverBase,
       lanUrl: order.lanUrl,
       externalUrl: order.externalUrl,
       source: 'download-retry',

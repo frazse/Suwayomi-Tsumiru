@@ -38,6 +38,7 @@ Future<bool> runNewChapterCheck() async {
   // Each WorkManager isolate needs its own diagnostic sink.
   final crashLogPath = await initCrashLog();
   setDiagnosticSink((line) => writeCrashLog(crashLogPath, line));
+  setDetailedDiagnostics(detailedCrashLogEnabled(crashLogPath));
   // Load the seal key before reading encrypted token records.
   await RecordSeal.load(kSecureStorage);
 
@@ -53,11 +54,16 @@ Future<bool> runNewChapterCheck() async {
   }
 
   final catchupStore = await CatchupStateStore.open();
+  // A launch has not verified the server yet, or the app closed before it
+  // could: offline downloads wait for a launch that does. New-chapter and
+  // update notifications still run.
+  final launchHold = catchupStore.launchHold;
   recordDiagnostic(
     '[${DateTime.now().toIso8601String()}] offline-worker: check-started '
     'newChapters=${config.newChaptersEnabled} catchup=${catchupStore.enabled} '
     'appUpdates=${config.appUpdatesEnabled} '
-    'extUpdates=${config.extensionUpdatesEnabled}\n',
+    'extUpdates=${config.extensionUpdatesEnabled}'
+    '${launchHold ? ' downloads=held reason=launch-hold' : ''}\n',
   );
 
   final l10n = lookupAppLocalizations(_deviceLocale());
@@ -112,7 +118,8 @@ Future<bool> runNewChapterCheck() async {
   if (notificationPolicy && config.newChaptersEnabled) {
     ok = await runNewChapters(store, config, client, notifier, l10n);
   }
-  if (catchupStore.enabled &&
+  if (!launchHold &&
+      catchupStore.enabled &&
       !catchupStore.paused &&
       config.catalogServerId != null &&
       !catchupStore.downloadPermissionPaused(config.catalogServerId!) &&
@@ -120,7 +127,8 @@ Future<bool> runNewChapterCheck() async {
       (!(catchupStore.readSpec()?.wifiOnly ?? true) || unmetered)) {
     ok = await _runDownloadResolution(catchupStore, config, client) && ok;
   }
-  if (!catchupStore.paused &&
+  if (!launchHold &&
+      !catchupStore.paused &&
       config.catalogServerId != null &&
       !catchupStore.downloadPermissionPaused(config.catalogServerId!) &&
       ((catchupStore.enabled && catchupStore.downloadEnabled) ||
@@ -281,6 +289,7 @@ Future<bool> runNewChapters(
           mangaId: n.mangaId,
           chapterNumber: n.chapterNumber,
           fetchedAt: n.fetchedAt,
+          hiddenByScanlatorFilter: n.hiddenByScanlatorFilter,
         ),
     ],
     watermark: watermark,
@@ -302,6 +311,7 @@ Future<bool> runNewChapters(
   };
   final alreadyNotified = <int>[];
   final outOfCategoryScope = <int>[];
+  final hiddenByScanlator = <int>[];
   final zeroFetchedAt = <int>[];
   for (final n in all) {
     if (n.fetchedAt == 0) zeroFetchedAt.add(n.id);
@@ -310,15 +320,19 @@ Future<bool> runNewChapters(
       alreadyNotified.add(n.id);
     } else if (allowedMangaIds != null && !allowedMangaIds.contains(n.mangaId)) {
       outOfCategoryScope.add(n.id);
+    } else if (n.hiddenByScanlatorFilter) {
+      hiddenByScanlator.add(n.id);
     }
   }
   if (alreadyNotified.isNotEmpty ||
       outOfCategoryScope.isNotEmpty ||
+      hiddenByScanlator.isNotEmpty ||
       zeroFetchedAt.isNotEmpty) {
     recordDiagnostic(
       '[${DateTime.now().toIso8601String()}] offline-notify: excluded '
       'alreadyNotified=[${alreadyNotified.join(',')}] '
       'outOfCategoryScope=[${outOfCategoryScope.join(',')}] '
+      'hiddenByScanlator=[${hiddenByScanlator.join(',')}] '
       'zeroFetchedAt=[${zeroFetchedAt.join(',')}]\n',
     );
   }
@@ -370,6 +384,7 @@ Future<NewChapterWatermark?> _seedWatermark(
           mangaId: n.mangaId,
           chapterNumber: n.chapterNumber,
           fetchedAt: n.fetchedAt,
+          hiddenByScanlatorFilter: n.hiddenByScanlatorFilter,
         ),
     ],
   );
@@ -459,6 +474,7 @@ Future<bool> _runDownloadResolution(
             mangaId: n.mangaId,
             chapterNumber: n.chapterNumber,
             fetchedAt: n.fetchedAt,
+            hiddenByScanlatorFilter: false,
           ),
       ],
       watermark: ledger.cursor,

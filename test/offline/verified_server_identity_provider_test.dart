@@ -23,7 +23,7 @@ class _IdentityRepository extends OfflineServerIdentityRepository {
 }
 
 class _Fixture {
-  _Fixture(this.preferences) {
+  _Fixture(this.preferences, {this.active = address}) {
     repository = _IdentityRepository(
       GraphQLClient(
         link: Link.function((request, [forward]) async* {
@@ -53,13 +53,17 @@ class _Fixture {
       overrides: [
         sharedPreferencesProvider.overrideWithValue(preferences),
         authTypeKeyProvider.overrideWithValue(AuthType.uiLogin),
-        currentServerAddressProvider.overrideWithValue(address),
+        currentServerAddressProvider.overrideWithValue(active),
+        serverIdentityAddressProvider.overrideWithValue(address),
         offlineServerIdentityRepositoryProvider.overrideWithValue(repository),
       ],
     );
   }
 
+  /// The identity (external) address; [active] may be the LAN one.
   static const address = 'https://reader.test';
+  static const lan = 'http://192.168.1.10:4567';
+  final String active;
   final SharedPreferences preferences;
   late final _IdentityRepository repository;
   late final ProviderContainer container;
@@ -73,7 +77,7 @@ class _Fixture {
     catalogId: 'catalog-$account',
   );
 
-  static Future<_Fixture> create() async {
+  static Future<_Fixture> create({String active = address}) async {
     FlutterSecureStorage.setMockInitialValues({
       'auth.ui.accessToken': 'A-access',
       'auth.ui.refreshToken': 'A-refresh',
@@ -85,7 +89,10 @@ class _Fixture {
     SharedPreferences.setMockInitialValues({
       CatchupStateStore.identityAuthorizedKey: false,
     });
-    final fixture = _Fixture(await SharedPreferences.getInstance());
+    final fixture = _Fixture(
+      await SharedPreferences.getInstance(),
+      active: active,
+    );
     await fixture.container.read(authCredentialsStoreProvider.future);
     return fixture;
   }
@@ -151,5 +158,52 @@ void main() {
       );
       fixture.container.dispose();
     }
+  });
+
+  test('verified through the LAN, the identity address is recorded', () async {
+    fixture.container.dispose();
+    fixture = await _Fixture.create(active: _Fixture.lan);
+    expect(
+      await fixture.container.read(verifiedServerInstanceIdProvider.future),
+      'catalog-A',
+    );
+    expect(CatchupStateStore(fixture.preferences).identityAuthorized, isTrue);
+    expect(
+      fixture.preferences.getString(DBKeys.offlineLastServerAddress.name),
+      _Fixture.address,
+    );
+  });
+
+  test('a launch hold lasts until the server is verified', () async {
+    final controls = CatchupStateStore(fixture.preferences);
+    await controls.setIdentityAuthorized(true);
+    final epoch = controls.identityEpoch;
+    await controls.setLaunchHold(true);
+    // Holding new work leaves running work current.
+    expect(controls.identityAuthorized, isTrue);
+    expect(controls.identityEpoch, epoch);
+
+    expect(
+      await fixture.container.read(verifiedServerInstanceIdProvider.future),
+      'catalog-A',
+    );
+    expect(controls.launchHold, isFalse);
+    expect(controls.identityEpoch, epoch);
+  });
+
+  test('a failed verification keeps the hold and revokes', () async {
+    final controls = CatchupStateStore(fixture.preferences);
+    await controls.setIdentityAuthorized(true);
+    final epoch = controls.identityEpoch;
+    await controls.setLaunchHold(true);
+    fixture.repository.resolveIdentity = () async => 'catalog-B';
+
+    await expectLater(
+      fixture.container.read(verifiedServerInstanceIdProvider.future),
+      throwsStateError,
+    );
+    expect(controls.launchHold, isTrue);
+    expect(controls.identityAuthorized, isFalse);
+    expect(controls.identityEpoch, epoch + 1);
   });
 }

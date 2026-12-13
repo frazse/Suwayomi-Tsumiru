@@ -9,6 +9,10 @@ Future<String?> initCrashLog() async => null;
 
 void writeCrashLog(String? path, String content) {}
 
-String? readCrashLog(String? path) => null;
+String? readCrashLog(String? path, {int? maxBytes}) => null;
 
 void clearCrashLog(String? path) {}
+
+bool detailedCrashLogEnabled(String? path) => false;
+
+void setDetailedCrashLog(String? path, bool enabled) {}

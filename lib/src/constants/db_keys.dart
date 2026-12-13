@@ -47,6 +47,12 @@ enum DBKeys {
   showNSFW(true),
   showRecommendations(true),
   recommendsInOverflow(false),
+  showSeriesRating(true),
+  showNavUpdates(true),
+  showNavHistory(false),
+  showNavDownloads(true),
+  alwaysShowNavLabels(true),
+  startScreen(StartScreen.library),
   mangaThumbnailBackdrop(null),
   downloadedBadge(false),
   onDeviceBadge(true),
@@ -80,6 +86,8 @@ enum DBKeys {
   updatesFilterUnread(null),
   updatesFilterStarted(null),
   updatesFilterBookmarked(null),
+  updatesFilterCategoriesInclude(<String>[]),
+  updatesFilterCategoriesExclude(<String>[]),
   updatesGroupingMode(null),
   updatesDisplayMode(null),
   catchUpSortMode('fewestNew'),
@@ -102,9 +110,10 @@ enum DBKeys {
   libraryDisplayMode(DisplayMode.grid),
   sourceDisplayMode(DisplayMode.grid),
   globalSearchSourceFilter(GlobalSearchSourceFilter.pinned),
-  gridMangaCoverMinWidth(128.0),
+  gridMangaCoverMinWidth(null),
   readerOverlay(false),
   readerFeedbackToasts(true),
+  readerLoadAheadOnlyOverWifi(true),
   volumeTap(false),
   volumeTapInvert(false),
   keepScreenOn(false),
@@ -159,6 +168,10 @@ enum DBKeys {
   localDownloadProtectionWindow(false),
   // Applies only to phones.
   forcePortrait(false),
+  // Hides the status bar on tablets and unfolded phones held upright.
+  hideStatusBarLargePortrait(false),
+  navigationSide(NavigationSide.system),
+  checkForUpdatesOnLaunch(true),
   dismissedUpdateVersion(''),
   lastSeenServerVersion(''),
   webUIVersion(null),
@@ -170,6 +183,8 @@ enum DBKeys {
   libraryLandscapeColumns(0),
   // Hides only the tab bar; pages remain swipeable.
   categoryTabs(true),
+  showAllCategoryTab(true),
+  allCategoryLibraryMeta('{}'),
   // Section headers: true uses one continuous scroll; false uses a page per section.
   sectionHeadersShowAllCategories(false),
   showHiddenCategories(false),
@@ -277,7 +292,13 @@ enum DBKeys {
   webtoonDualScreenSplit(true),
   panelServerUrl(''),
   pageUpscalerMode('off'),
-  gamepadButtonPrompts('auto');
+  gamepadButtonPrompts('auto'),
+  einkMode(false),
+  einkDevice(''),
+  einkSnapshot(null),
+  einkDetectionDone(false),
+  einkOffer(false),
+  showUpdatesBadge(true);
 
   const DBKeys(this.initial);
 

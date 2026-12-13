@@ -37,6 +37,7 @@ void main() {
       'totalChapters', 'lastRead', 'random', 'trackerScore', 'lastUpdate',
       'rating'
     ],
+    'NavigationSide': ['system', 'left', 'right'],
     'PageLayout': ['singlePage', 'doublePages', 'automatic'],
     'ReaderBackgroundColor': ['white', 'black', 'gray', 'automatic'],
     'ReaderMode': [
@@ -53,6 +54,7 @@ void main() {
       'lockedLandscape', 'reversePortrait'
     ],
     'ReaderScrollAmount': ['tiny', 'small', 'medium', 'large'],
+    'StartScreen': ['library', 'updates', 'history', 'browse', 'downloads'],
     'TapInvert': ['none', 'horizontal', 'vertical', 'both'],
     'ThemeMode': ['system', 'light', 'dark'],
     'WebtoonScaleType': [
@@ -76,6 +78,7 @@ void main() {
         GlobalSearchSourceFilter.values.map((e) => e.name).toList(),
     'ImageScaleType': ImageScaleType.values.map((e) => e.name).toList(),
     'MangaSort': MangaSort.values.map((e) => e.name).toList(),
+    'NavigationSide': NavigationSide.values.map((e) => e.name).toList(),
     'PageLayout': PageLayout.values.map((e) => e.name).toList(),
     'ReaderBackgroundColor':
         ReaderBackgroundColor.values.map((e) => e.name).toList(),
@@ -84,6 +87,7 @@ void main() {
         ReaderNavigationLayout.values.map((e) => e.name).toList(),
     'ReaderOrientation': ReaderOrientation.values.map((e) => e.name).toList(),
     'ReaderScrollAmount': ReaderScrollAmount.values.map((e) => e.name).toList(),
+    'StartScreen': StartScreen.values.map((e) => e.name).toList(),
     'TapInvert': TapInvert.values.map((e) => e.name).toList(),
     'ThemeMode': ThemeMode.values.map((e) => e.name).toList(),
     'WebtoonScaleType': WebtoonScaleType.values.map((e) => e.name).toList(),

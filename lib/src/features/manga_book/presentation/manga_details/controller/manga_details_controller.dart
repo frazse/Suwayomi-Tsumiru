@@ -220,8 +220,7 @@ class MangaChapterList extends _$MangaChapterList {
               didSourceFetch = true;
               return fetched;
             }
-          } catch (_) {
-          }
+          } catch (_) {}
           return stored;
         },
         db: offlineDb,

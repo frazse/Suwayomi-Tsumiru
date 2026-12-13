@@ -19,8 +19,10 @@ class MigrationRunConfig {
     required this.migrateReaderSettings,
     required this.migrateOfflineSettings,
     required this.migrateDownloads,
+    required this.deleteOldDownloads,
     required this.hideUnmatched,
     required this.hideWithoutUpdates,
+    required this.deepSearch,
   });
 
   final bool migrateChapters;
@@ -29,8 +31,10 @@ class MigrationRunConfig {
   final bool migrateReaderSettings;
   final bool migrateOfflineSettings;
   final bool migrateDownloads;
+  final bool deleteOldDownloads;
   final bool hideUnmatched;
   final bool hideWithoutUpdates;
+  final bool deepSearch;
   static const defaults = MigrationRunConfig(
     migrateChapters: true,
     migrateCategories: true,
@@ -38,8 +42,10 @@ class MigrationRunConfig {
     migrateReaderSettings: true,
     migrateOfflineSettings: true,
     migrateDownloads: false,
+    deleteOldDownloads: false,
     hideUnmatched: false,
     hideWithoutUpdates: false,
+    deepSearch: false,
   );
 
   MigrationOption toOption({required bool deleteSource}) => MigrationOption(
@@ -49,6 +55,7 @@ class MigrationRunConfig {
     migrateReaderSettings: migrateReaderSettings,
     migrateOfflineSettings: migrateOfflineSettings,
     migrateDownloads: migrateDownloads,
+    deleteOldDownloads: deleteOldDownloads,
     deleteSource: deleteSource,
   );
 
@@ -59,8 +66,10 @@ class MigrationRunConfig {
     bool? migrateReaderSettings,
     bool? migrateOfflineSettings,
     bool? migrateDownloads,
+    bool? deleteOldDownloads,
     bool? hideUnmatched,
     bool? hideWithoutUpdates,
+    bool? deepSearch,
   }) => MigrationRunConfig(
     migrateChapters: migrateChapters ?? this.migrateChapters,
     migrateCategories: migrateCategories ?? this.migrateCategories,
@@ -69,8 +78,10 @@ class MigrationRunConfig {
     migrateOfflineSettings:
         migrateOfflineSettings ?? this.migrateOfflineSettings,
     migrateDownloads: migrateDownloads ?? this.migrateDownloads,
+    deleteOldDownloads: deleteOldDownloads ?? this.deleteOldDownloads,
     hideUnmatched: hideUnmatched ?? this.hideUnmatched,
     hideWithoutUpdates: hideWithoutUpdates ?? this.hideWithoutUpdates,
+    deepSearch: deepSearch ?? this.deepSearch,
   );
 }
 
@@ -79,16 +90,20 @@ class MigrationConfigSheet extends HookWidget {
     super.key,
     required this.isSingleEntry,
     required this.onStart,
+    this.showSearchOptions = true,
+    this.initialConfig = MigrationRunConfig.defaults,
   });
 
   final bool isSingleEntry;
+  final bool showSearchOptions;
+  final MigrationRunConfig initialConfig;
   final void Function(MigrationRunConfig config, String? extraSearchQuery)
   onStart;
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final config = useState(MigrationRunConfig.defaults);
+    final config = useState(initialConfig);
     final extraSearch = useTextEditingController();
 
     return SafeArea(
@@ -100,6 +115,7 @@ class MigrationConfigSheet extends HookWidget {
               config: config.value,
               onChanged: (value) => config.value = value,
               extraSearch: extraSearch,
+              showSearchOptions: showSearchOptions,
             ),
           ),
           const Divider(height: 1),
@@ -130,18 +146,31 @@ class _FlagChip extends StatelessWidget {
     required this.label,
     required this.selected,
     required this.onSelected,
+    required this.width,
   });
 
   final String label;
   final bool selected;
   final ValueChanged<bool> onSelected;
+  final double width;
 
   @override
-  Widget build(BuildContext context) => FilterChip(
-    label: Text(label),
-    selected: selected,
-    onSelected: onSelected,
-    showCheckmark: true,
+  Widget build(BuildContext context) => SizedBox(
+    width: width,
+    child: FilterChip(
+      label: SizedBox(
+        width: double.infinity,
+        child: Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+      ),
+      selected: selected,
+      onSelected: onSelected,
+      showCheckmark: true,
+      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    ),
   );
 }
 
@@ -151,11 +180,13 @@ class MigrationConfigOptions extends StatelessWidget {
     required this.config,
     required this.onChanged,
     required this.extraSearch,
+    this.showSearchOptions = true,
   });
 
   final MigrationRunConfig config;
   final ValueChanged<MigrationRunConfig> onChanged;
   final TextEditingController extraSearch;
+  final bool showSearchOptions;
 
   @override
   Widget build(BuildContext context) {
@@ -167,7 +198,7 @@ class MigrationConfigOptions extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
             child: Text(
               l10n.migrationDataToMigrateHeader,
               style: theme.textTheme.titleSmall?.copyWith(
@@ -177,50 +208,68 @@ class MigrationConfigOptions extends StatelessWidget {
           ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Wrap(
-              spacing: 8,
-              children: [
-                _FlagChip(
-                  label: l10n.migrateChapters,
-                  selected: config.migrateChapters,
-                  onSelected: (v) =>
-                      onChanged(config.copyWith(migrateChapters: v)),
-                ),
-                _FlagChip(
-                  label: l10n.migrateCategories,
-                  selected: config.migrateCategories,
-                  onSelected: (v) =>
-                      onChanged(config.copyWith(migrateCategories: v)),
-                ),
-                _FlagChip(
-                  label: l10n.migrateTracking,
-                  selected: config.migrateTracking,
-                  onSelected: (v) =>
-                      onChanged(config.copyWith(migrateTracking: v)),
-                ),
-                _FlagChip(
-                  label: l10n.migrateReaderSettings,
-                  selected: config.migrateReaderSettings,
-                  onSelected: (v) =>
-                      onChanged(config.copyWith(migrateReaderSettings: v)),
-                ),
-                _FlagChip(
-                  label: l10n.migrateOfflineSettings,
-                  selected: config.migrateOfflineSettings,
-                  onSelected: (v) =>
-                      onChanged(config.copyWith(migrateOfflineSettings: v)),
-                ),
-                _FlagChip(
-                  label: l10n.migrateDownloads,
-                  selected: config.migrateDownloads,
-                  onSelected: (v) =>
-                      onChanged(config.copyWith(migrateDownloads: v)),
-                ),
-              ],
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final width = (constraints.maxWidth - 8) / 2;
+                return Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    _FlagChip(
+                      width: width,
+                      label: l10n.migrateChapters,
+                      selected: config.migrateChapters,
+                      onSelected: (v) =>
+                          onChanged(config.copyWith(migrateChapters: v)),
+                    ),
+                    _FlagChip(
+                      width: width,
+                      label: l10n.migrateCategories,
+                      selected: config.migrateCategories,
+                      onSelected: (v) =>
+                          onChanged(config.copyWith(migrateCategories: v)),
+                    ),
+                    _FlagChip(
+                      width: width,
+                      label: l10n.migrateTracking,
+                      selected: config.migrateTracking,
+                      onSelected: (v) =>
+                          onChanged(config.copyWith(migrateTracking: v)),
+                    ),
+                    _FlagChip(
+                      width: width,
+                      label: l10n.migrateReaderSettings,
+                      selected: config.migrateReaderSettings,
+                      onSelected: (v) =>
+                          onChanged(config.copyWith(migrateReaderSettings: v)),
+                    ),
+                    _FlagChip(
+                      width: width,
+                      label: l10n.migrateOfflineSettings,
+                      selected: config.migrateOfflineSettings,
+                      onSelected: (v) =>
+                          onChanged(config.copyWith(migrateOfflineSettings: v)),
+                    ),
+                    _FlagChip(
+                      width: width,
+                      label: l10n.migrateDownloads,
+                      selected: config.migrateDownloads,
+                      onSelected: (v) =>
+                          onChanged(config.copyWith(migrateDownloads: v)),
+                    ),
+                  ],
+                );
+              },
             ),
           ),
           const SizedBox(height: 8),
-          Padding(
+          CompactSwitchListTile(
+            title: Text(l10n.migrationDeleteOldDownloads),
+            value: config.deleteOldDownloads,
+            onChanged: (v) =>
+                onChanged(config.copyWith(deleteOldDownloads: v)),
+          ),
+          if (showSearchOptions) Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
             child: TextField(
               controller: extraSearch,
@@ -242,6 +291,13 @@ class MigrationConfigOptions extends StatelessWidget {
             value: config.hideWithoutUpdates,
             onChanged: (v) => onChanged(config.copyWith(hideWithoutUpdates: v)),
           ),
+          if (showSearchOptions)
+            CompactSwitchListTile(
+              title: Text(l10n.migrationDeepSearch),
+              subtitle: Text(l10n.migrationDeepSearchSubtitle),
+              value: config.deepSearch,
+              onChanged: (v) => onChanged(config.copyWith(deepSearch: v)),
+            ),
         ],
       ),
     );

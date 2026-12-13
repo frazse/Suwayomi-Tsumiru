@@ -4,6 +4,9 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:go_router/go_router.dart';
@@ -15,6 +18,7 @@ import '../../../../../../constants/enum.dart';
 import '../../../../../../utils/extensions/custom_extensions.dart';
 import '../../../../../../utils/motion/reduce_motion.dart';
 import '../../../../../../utils/theme/brand.dart';
+import '../../../../../../widgets/side_inset_safe_area.dart';
 import '../../../../../settings/presentation/reader/widgets/reader_force_horizontal_seekbar_tile/reader_force_horizontal_seekbar_tile.dart';
 import '../../../../../settings/presentation/reader/widgets/reader_general_prefs/reader_general_prefs.dart';
 import '../../../../../settings/presentation/reader/widgets/reader_left_handed_seekbar_tile/reader_left_handed_seekbar_tile.dart';
@@ -29,6 +33,8 @@ import 'reader_flash_overlay.dart';
 import 'reader_side_seekbar.dart';
 import 'reader_top_bar.dart';
 import 'reader_utils_bar.dart';
+
+const _sideSeekBarWidth = 56.0;
 
 /// UI mode while the chrome is hidden: fullscreen hides the OS bars; with
 /// fullscreen OFF they stay visible (edgeToEdge) even when the chrome goes.
@@ -59,6 +65,7 @@ class ReaderChrome extends HookConsumerWidget {
     required this.onOpenSettings,
     required this.onOpenReaderMode,
     this.chromeFocusScope,
+    this.viewportJumpSignal,
   });
 
   final MangaDto manga;
@@ -95,6 +102,7 @@ class ReaderChrome extends HookConsumerWidget {
   final ValueChanged<int> onChanged;
   final VoidCallback onOpenSettings;
   final VoidCallback onOpenReaderMode;
+  final ValueListenable<int>? viewportJumpSignal;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -181,7 +189,6 @@ class ReaderChrome extends HookConsumerWidget {
       [controller],
     );
 
-    // Measured extents already include navigation clearance; add only the 8dp breathing room.
     final extents = ref.watch(chromeExtentsProvider);
     final forceHorizontal = ref
         .watch(forceHorizontalSeekbarProvider)
@@ -192,6 +199,15 @@ class ReaderChrome extends HookConsumerWidget {
     final showPageNumber = ref.watch(showPageNumberProvider).ifNull(true);
     final pageCount = totalPageCount ?? chapterPages.chapter.pageCount;
     final sideInsets = readerChromeSideInsets(context);
+    // Use the inset on the chosen side so handedness still controls placement.
+    final seekBarSideInset = leftHanded ? sideInsets.left : sideInsets.right;
+    final seekBarInColumn = seekBarSideInset >= kSideColumnMinWidth;
+    final seekBarEdge = seekBarInColumn
+        ? (seekBarSideInset - _sideSeekBarWidth) / 2
+        : seekBarSideInset + 6;
+    final seekBarTop = seekBarInColumn
+        ? math.max(extents.topInset, kSideColumnStatusExtent)
+        : extents.topInset;
 
     return ValueListenableBuilder<bool>(
       valueListenable: visibility,
@@ -202,7 +218,10 @@ class ReaderChrome extends HookConsumerWidget {
             const Positioned.fill(child: ReaderColorOverlays()),
 
             Positioned.fill(
-              child: ReaderFlashOverlay(currentIndex: currentIndex),
+              child: ReaderFlashOverlay(
+                currentIndex: currentIndex,
+                viewportJumpSignal: viewportJumpSignal,
+              ),
             ),
 
             if (showPageNumber && pageCount > 0)
@@ -245,46 +264,58 @@ class ReaderChrome extends HookConsumerWidget {
                 excluding: !visible,
                 child: IgnorePointer(
                   ignoring: controller.isDismissed,
-                child: FadeTransition(
-                  opacity: fade,
-                  child: SlideTransition(
-                    position: Tween<Offset>(
-                      begin: const Offset(0, -1),
-                      end: Offset.zero,
-                    ).animate(slide),
-                    child: MeasureSize(
-                      onChange: (size) {
-                        // Fires from a post-frame callback; the reader may have
-                        // unmounted by then, so never touch ref after dispose.
-                        if (!context.mounted) return;
-                        final current = ref.read(chromeExtentsProvider);
-                        final next = ChromeExtents(
-                          topInset: size.height,
-                          bottomInset: current.bottomInset,
-                        );
-                        ref.read(chromeExtentsProvider.notifier).update(next);
-                      },
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          ReaderTopBar(
-                            onJump: onChanged,
-                            pageCount: chapterPages.pages.length,
-                            currentPage: currentIndex,
-                            manga: manga,
-                            chapter: chapter,
-                            onBack: () => context.pop(),
+                  child: FadeTransition(
+                    opacity: fade,
+                    child: SlideTransition(
+                      position: Tween<Offset>(
+                        begin: const Offset(0, -1),
+                        end: Offset.zero,
+                      ).animate(slide),
+                      child: MeasureSize(
+                        onChange: (size) {
+                          // Fires from a post-frame callback; the reader may have
+                          // unmounted by then, so never touch ref after dispose.
+                          if (!context.mounted) return;
+                          final current = ref.read(chromeExtentsProvider);
+                          final next = ChromeExtents(
+                            topInset: size.height,
+                            bottomInset: current.bottomInset,
+                          );
+                          ref.read(chromeExtentsProvider.notifier).update(next);
+                        },
+                        child: DecoratedBox(
+                          position: DecorationPosition.foreground,
+                          decoration: BoxDecoration(
+                            border: BrandColors.of(context).flat
+                                ? Border(
+                                    bottom: BorderSide(
+                                      color: context.theme.colorScheme.outline,
+                                    ),
+                                  )
+                                : null,
                           ),
-                          if (autoScrollSupported)
-                            ReaderUtilsBar(
-                              expanded: utilsBarExpanded,
-                              readerMode: resolvedReaderMode,
-                            ),
-                        ],
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              ReaderTopBar(
+                                onJump: onChanged,
+                                pageCount: chapterPages.pages.length,
+                                currentPage: currentIndex,
+                                manga: manga,
+                                chapter: chapter,
+                                onBack: () => context.pop(),
+                              ),
+                              if (autoScrollSupported)
+                                ReaderUtilsBar(
+                                  expanded: utilsBarExpanded,
+                                  readerMode: resolvedReaderMode,
+                                ),
+                            ],
+                          ),
+                        ),
                       ),
                     ),
                   ),
-                ),
                 ),
               ),
             ),
@@ -292,11 +323,11 @@ class ReaderChrome extends HookConsumerWidget {
             // Fade the side seek bar without sliding to avoid fighting seek gestures.
             if (showSideSeekBar && !forceHorizontal)
               Positioned(
-                right: leftHanded ? null : 6 + sideInsets.right,
-                left: leftHanded ? 6 + sideInsets.left : null,
-                top: extents.topInset + 8,
+                right: leftHanded ? null : seekBarEdge,
+                left: leftHanded ? seekBarEdge : null,
+                top: seekBarTop + 8,
                 bottom: extents.bottomInset + 8,
-                width: 56,
+                width: _sideSeekBarWidth,
                 // Re-evaluate hit testing on the final fade tick so hidden controls cannot intercept taps.
                 child: ExcludeFocus(
                   excluding: !visible,
@@ -382,7 +413,7 @@ class _PageNumberIndicator extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
       decoration: BoxDecoration(
-        color: readerNavSurface(cs),
+        color: readerNavSurface(cs, flat: BrandColors.of(context).flat),
         borderRadius: BorderRadius.circular(12),
       ),
       child: Text(

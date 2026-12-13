@@ -10,11 +10,13 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../../../../constants/enum.dart';
 import '../../../../../../../utils/extensions/custom_extensions.dart';
 import '../../../../../../../utils/motion/reduce_motion.dart';
+import '../../../../../../../utils/theme/brand.dart';
 import '../../../../../../../widgets/compact_switch.dart';
 import '../../../../../../settings/presentation/reader/widgets/long_strip_width_limit_slider/long_strip_width_limit_slider.dart';
 import '../../../../../../settings/presentation/reader/widgets/reader_auto_webtoon_mode/reader_auto_webtoon_mode.dart';
 import '../../../../../../settings/presentation/reader/widgets/reader_mode_tile/reader_mode_tile.dart';
 import '../../../../../../settings/presentation/reader/widgets/reader_padding_slider/reader_padding_slider.dart';
+import '../../../../../../settings/presentation/reader/widgets/reader_page_gap_slider/reader_page_gap_slider.dart';
 import '../../../../manga_details/controller/manga_details_controller.dart';
 import '../../../controller/auto_webtoon.dart';
 import '../../../controller/reader_mode_adapter.dart';
@@ -142,6 +144,11 @@ class ReadingModeTab extends ConsumerWidget {
           onChanged: (value) =>
               model.setSidePadding(value, perSeries: perSeries),
         ),
+        if (resolvedMode == ReaderMode.continuousVertical)
+          AsyncReaderPageGapSlider(
+            value: settings.pageGap,
+            onChanged: (v) => model.setPageGap(v, perSeries: perSeries),
+          ),
         _GroupHeading(
           isLongStrip
               ? context.l10n.readerGroupWebtoonViewer
@@ -363,12 +370,13 @@ class _LongStripSection extends ConsumerWidget {
           value: settings.cropBordersWebtoon,
           onChanged: model.setCropBordersWebtoon,
         ),
-        CompactSwitchListTile(
-          controlAffinity: ListTileControlAffinity.trailing,
-          title: Text(context.l10n.smoothAutoScroll),
-          value: settings.smoothAutoScroll,
-          onChanged: model.setSmoothAutoScroll,
-        ),
+        if (!BrandColors.of(context).flat)
+          CompactSwitchListTile(
+            controlAffinity: ListTileControlAffinity.trailing,
+            title: Text(context.l10n.smoothAutoScroll),
+            value: settings.smoothAutoScroll,
+            onChanged: model.setSmoothAutoScroll,
+          ),
         IntSliderTile(
           title: context.l10n.autoScrollInterval,
           valueLabel: context.l10n.autoScrollSeconds(

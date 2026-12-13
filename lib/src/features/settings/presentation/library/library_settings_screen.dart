@@ -39,6 +39,7 @@ import '../../widgets/webui_switch_tile.dart';
 import 'data/library_settings_repository.dart';
 import 'widgets/refresh_chapters_from_source_tile/refresh_chapters_from_source_tile.dart';
 import 'widgets/show_update_progress_banner/show_update_progress_banner.dart';
+import 'widgets/show_updates_badge/show_updates_badge.dart';
 import 'widgets/skip_updating_entries_popup.dart';
 import 'widgets/update_categories_dialog.dart';
 
@@ -107,8 +108,14 @@ class LibrarySettingsScreen extends ConsumerWidget {
             final defaultCategoryMatch = categories.where(
               (c) => c.id == defaultCategory,
             );
+            final defaultCatLabel =
+                categories
+                    .where((c) => c.id == specialCategoryId)
+                    .firstOrNull
+                    ?.name ??
+                context.l10n.defaultCategoryOption;
             final defaultCategoryLabel = defaultCategory == 0
-                ? context.l10n.defaultCategory
+                ? defaultCatLabel
                 : defaultCategory == -1 || defaultCategoryMatch.isEmpty
                 ? context.l10n.alwaysAsk
                 : defaultCategoryMatch.first.name;
@@ -168,7 +175,7 @@ class LibrarySettingsScreen extends ConsumerWidget {
                                         ],
                                         value: defaultCategory,
                                         getOptionTitle: (v) => v == 0
-                                            ? context.l10n.defaultCategory
+                                            ? defaultCatLabel
                                             : v == -1
                                             ? context.l10n.alwaysAsk
                                             : categories
@@ -325,6 +332,7 @@ class LibrarySettingsScreen extends ConsumerWidget {
                             ),
                           ),
                           const ShowUpdateProgressBannerTile(),
+                          const ShowUpdatesBadgeTile(),
                         ],
                       ),
                       SettingsGroupHeading(

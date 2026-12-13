@@ -11,8 +11,6 @@
 // back inside the exit transition wedged the Navigator update — a slow drag
 // through 600 px froze release builds at 100% main-thread CPU.
 
-import 'dart:async';
-
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -24,6 +22,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:tsumiru/src/constants/enum.dart';
 import 'package:tsumiru/src/features/about/data/about_repository.dart';
+import 'package:tsumiru/src/features/about/data/app_update.dart';
 import 'package:tsumiru/src/features/about/presentation/about/controllers/about_controller.dart';
 import 'package:tsumiru/src/features/account/domain/account_binding.dart';
 import 'package:tsumiru/src/features/auth/data/auth_credentials_store.dart';
@@ -36,6 +35,7 @@ import 'package:tsumiru/src/features/library/presentation/library/controller/lib
 import 'package:tsumiru/src/features/manga_book/data/manga_book/manga_book_repository.dart';
 import 'package:tsumiru/src/features/manga_book/domain/chapter/chapter_model.dart';
 import 'package:tsumiru/src/features/manga_book/domain/manga/graphql/__generated__/fragment.graphql.dart';
+import 'package:tsumiru/src/features/manga_book/presentation/updates/controller/updates_new_chapter_badge.dart';
 import 'package:tsumiru/src/features/migration/domain/migration_models.dart';
 import 'package:tsumiru/src/features/migration/presentation/screens/migration_bulk_run_screen.dart';
 import 'package:tsumiru/src/features/offline/data/background/catchup_work_spec.dart';
@@ -115,6 +115,14 @@ class _EmptyChapters extends MangaBookRepository {
   Future<List<ChapterDto>?> getStoredChapterList(int mangaId) async => [];
 }
 
+class _NoUpdateAboutRepository extends AboutRepository {
+  _NoUpdateAboutRepository({required super.client, required super.packageInfo});
+
+  @override
+  Future<AsyncValue<AppUpdateInfo?>> checkUpdate() async =>
+      const AsyncData(null);
+}
+
 /// Pumps the real [$appRoutes] router on Library at 1400x900, with the same
 /// provider stubs the route audit uses so screens build without a server.
 /// Bounded pumps only (never pumpAndSettle) so pending requests cannot hang
@@ -153,8 +161,11 @@ Future<GoRouter> _pumpRouter(
     ProviderScope(
       overrides: [
         toastProvider.overrideWithValue(null),
-        startupWebRevisionProvider.overrideWith(
-          (ref) => Completer<String?>().future,
+        aboutRepositoryProvider.overrideWith(
+          (ref) => _NoUpdateAboutRepository(
+            client: ref.watch(graphQlClientProvider),
+            packageInfo: ref.watch(packageInfoProvider),
+          ),
         ),
         sharedPreferencesProvider.overrideWithValue(prefs),
         packageInfoProvider.overrideWithValue(
@@ -168,6 +179,7 @@ Future<GoRouter> _pumpRouter(
         offlineEnabledProvider.overrideWithValue(false),
         downloadsPausedBadgeProvider.overrideWith((ref) => false),
         extensionUpdateBadgeCountProvider.overrideWith((ref) async => 0),
+        updatesNewChapterCountProvider.overrideWith((ref) async => 0),
         categoryControllerProvider.overrideWith(
           () => _CategoryList([_cat(1, 'A'), _cat(2, 'B')]),
         ),

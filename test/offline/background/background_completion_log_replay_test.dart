@@ -11,6 +11,7 @@ import 'package:tsumiru/src/features/offline/data/background/background_completi
 import 'package:tsumiru/src/features/offline/data/chapter_commit.dart';
 import 'package:tsumiru/src/features/offline/data/chapter_manifest.dart';
 import 'package:tsumiru/src/features/offline/data/offline_database.dart';
+import 'package:tsumiru/src/features/offline/data/offline_page_store.dart';
 import 'package:tsumiru/src/features/offline/data/offline_page_store_io.dart';
 import 'package:tsumiru/src/features/offline/data/offline_paths.dart';
 
@@ -123,4 +124,102 @@ void main() {
       expect(finalDirExists(1, 5), isFalse);
     },
   );
+
+  group('after a run', () {
+    // Chapter 5 is the run's own, finished and logged; chapter 6 is a deleted
+    // chapter's leftover files, which only a check of the whole disk sweeps.
+    setUp(() async {
+      await db.upsertChapterMetadata(
+        id: 6,
+        mangaId: 1,
+        name: 'd',
+        chapterIndex: 1,
+        isRead: false,
+        lastPageRead: 0,
+        isBookmarked: false,
+        serverIsDownloaded: true,
+        pageCount: 2,
+        updatedAt: DateTime(2026),
+      );
+      await stage(1, 5, [0, 1], [0, 1]);
+      await log.appendChapter(
+        chapterId: 5,
+        status: 'downloaded',
+        pages: 2,
+        bytes: 0,
+        generation: 0,
+      );
+      await stage(1, 6, [0, 1], [0, 1]);
+    });
+
+    Future<void> replayAfterRun({Set<int> pending = const {}}) =>
+        replayCompletionLog(
+          db: db,
+          store: store,
+          log: log,
+          catalogServerId: 'srv',
+          runChapters: pending,
+        );
+
+    test('checks only the chapters of that run', () async {
+      await replayAfterRun();
+
+      expect(
+        (await db.chapterById(5))!.deviceState,
+        OfflineDeviceState.downloaded,
+      );
+      expect(stagingExists(1, 6), isTrue);
+    });
+
+    test('checks every chapter when the run timed out', () async {
+      await log.appendTimeout();
+
+      await replayAfterRun();
+
+      expect(
+        (await db.chapterById(5))!.deviceState,
+        OfflineDeviceState.downloaded,
+      );
+      expect(stagingExists(1, 6), isFalse);
+    });
+
+    test('checks the chapters still pending from that run', () async {
+      await db.setChapterDeviceState(6, OfflineDeviceState.queued);
+
+      await replayAfterRun(pending: {6});
+
+      expect(
+        (await db.chapterById(6))!.deviceState,
+        OfflineDeviceState.downloaded,
+      );
+    });
+
+    test('does not list the disk when nothing is left to check', () async {
+      await log.truncate();
+      final counting = _CountingStore(paths);
+
+      await replayCompletionLog(
+        db: db,
+        store: counting,
+        log: log,
+        catalogServerId: 'srv',
+        runChapters: const {},
+      );
+
+      expect(counting.listings, 0);
+      expect(stagingExists(1, 6), isTrue);
+    });
+  });
+}
+
+class _CountingStore extends IoOfflinePageStore {
+  _CountingStore(super.paths);
+
+  int listings = 0;
+
+  @override
+  Future<List<StoredChapter>> chaptersOnDisk() {
+    listings++;
+    return super.chaptersOnDisk();
+  }
 }

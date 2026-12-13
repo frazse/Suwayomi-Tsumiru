@@ -100,11 +100,41 @@ void main() {
       // Ch 2: Other only (3) -> fallback
       // Ch 3: Pref (4) & Other (5)
       final multiGroup = [
-        _chapter(id: 1, name: 'Ch. 1 - Start', number: 1, sourceOrder: 1, scanlator: 'Pref'),
-        _chapter(id: 2, name: 'Chapter 1', number: 1, sourceOrder: 2, scanlator: 'Other'),
-        _chapter(id: 3, name: 'Chapter 2', number: 2, sourceOrder: 3, scanlator: 'Other'),
-        _chapter(id: 4, name: 'Ch. 3 - Climax', number: 3, sourceOrder: 4, scanlator: 'Pref'),
-        _chapter(id: 5, name: 'Chapter 3', number: 3, sourceOrder: 5, scanlator: 'Other'),
+        _chapter(
+          id: 1,
+          name: 'Ch. 1 - Start',
+          number: 1,
+          sourceOrder: 1,
+          scanlator: 'Pref',
+        ),
+        _chapter(
+          id: 2,
+          name: 'Chapter 1',
+          number: 1,
+          sourceOrder: 2,
+          scanlator: 'Other',
+        ),
+        _chapter(
+          id: 3,
+          name: 'Chapter 2',
+          number: 2,
+          sourceOrder: 3,
+          scanlator: 'Other',
+        ),
+        _chapter(
+          id: 4,
+          name: 'Ch. 3 - Climax',
+          number: 3,
+          sourceOrder: 4,
+          scanlator: 'Pref',
+        ),
+        _chapter(
+          id: 5,
+          name: 'Chapter 3',
+          number: 3,
+          sourceOrder: 5,
+          scanlator: 'Other',
+        ),
       ];
       final c = await _container(multiGroup, preferred: const ['Pref']);
 

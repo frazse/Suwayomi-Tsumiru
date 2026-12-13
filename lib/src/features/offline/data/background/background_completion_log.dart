@@ -7,6 +7,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import '../../../../utils/crash/diagnostics.dart';
 import '../chapter_commit.dart';
 import '../offline_database.dart';
 import '../offline_page_store.dart';
@@ -205,13 +206,21 @@ Future<void> applyBackgroundTerminalState({
 }
 
 /// Recovers files against catalog state before replaying worker records.
+///
+/// With [runChapters], after a run or on a resume in the same process, the
+/// disk pass covers only the chapters the log names and those: checking every
+/// downloaded chapter takes seconds, and holds the next run back meanwhile. A
+/// timeout in the log, or a replay without [runChapters], still checks every
+/// chapter.
 Future<void> replayCompletionLog({
   required OfflineDatabase db,
   required OfflinePageStore store,
   required BackgroundCompletionLog log,
   String? catalogServerId,
   Future<void> Function()? onTimeout,
+  Set<int>? runChapters,
 }) async {
+  final watch = Stopwatch()..start();
   final entries = await log.parse();
 
   // Create adoption rows before recovery can treat their files as unauthorized orphans.
@@ -222,12 +231,37 @@ Future<void> replayCompletionLog({
     catalogServerId: catalogServerId,
   );
 
-  await recoverChaptersOnDisk(db: db, store: store);
+  final scoped =
+      runChapters != null && !entries.any((entry) => entry is TimeoutEntry);
+  final recoverStart = watch.elapsedMilliseconds;
+  final recovery = await recoverChaptersOnDisk(
+    db: db,
+    store: store,
+    onlyChapters: scoped
+        ? {
+            ...runChapters,
+            for (final entry in entries)
+              ?switch (entry) {
+                ChapterEntry(:final chapterId) => chapterId,
+                DeletedEntry(:final chapterId) => chapterId,
+                AdoptChapterEntry(:final chapterId) => chapterId,
+                _ => null,
+              },
+          }
+        : null,
+  );
+  final recoverMs = watch.elapsedMilliseconds - recoverStart;
 
   await _applyTerminalEntries(db: db, entries: entries);
 
   if (entries.any((entry) => entry is TimeoutEntry)) await onTimeout?.call();
   await log.truncate();
+  recordDetail(
+    '[${DateTime.now().toIso8601String()}] offline-replay: '
+    'entries=${entries.length} scoped=$scoped dirs=${recovery.dirs} '
+    'checked=${recovery.checked} listMs=${recovery.listMs} '
+    'recoverMs=$recoverMs totalMs=${watch.elapsedMilliseconds}\n',
+  );
 }
 
 Future<void> _adoptCatchupChapters({

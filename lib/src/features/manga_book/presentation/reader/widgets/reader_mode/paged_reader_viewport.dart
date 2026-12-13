@@ -15,6 +15,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../../../constants/enum.dart';
 import '../../../../../../utils/crash/diagnostics.dart';
 import '../../../../../../utils/motion/reduce_motion.dart';
+import '../../../../../../utils/theme/brand.dart';
 import '../../../../../../widgets/custom_circular_progress_indicator.dart';
 import '../../guided/guided_reading_prefs.dart';
 import '../../guided/panel_detector.dart';
@@ -184,12 +185,8 @@ class PagedReaderViewport extends StatefulWidget {
   final GuidedDisplaySettings guidedDisplaySettings;
   final List<PanelRect>? Function(int chapterId, int raw)? panelsForPage;
   final void Function(int chapterId, int raw)? onPageNaturalSizeResolved;
-  final void Function(
-    int chapterId,
-    int raw,
-    int panelIndex,
-    int panelCount,
-  )? onGuidedPanelChanged;
+  final void Function(int chapterId, int raw, int panelIndex, int panelCount)?
+  onGuidedPanelChanged;
 
   @override
   State<PagedReaderViewport> createState() => _PagedReaderViewportState();
@@ -538,8 +535,7 @@ class _PagedReaderViewportState extends State<PagedReaderViewport>
   }
 
   bool get isAtFirstDisplay =>
-      _displayIndex <= 0 &&
-      (!widget.guidedReading || _currentPanelIndex <= 0);
+      _displayIndex <= 0 && (!widget.guidedReading || _currentPanelIndex <= 0);
 
   bool get isAtLastDisplay =>
       !widget.window.isEmpty &&
@@ -850,7 +846,8 @@ class _PagedReaderViewportState extends State<PagedReaderViewport>
           }
           _dragOwner = _DragOwner.pager;
         }
-      } else if (_currentZoomOrNull?.canPanAlong(_totalDrag) ?? false) {
+      } else if (_dragOffset == 0 &&
+          (_currentZoomOrNull?.canPanAlong(_totalDrag) ?? false)) {
         // Only claim panning on an axis with room; cross-axis drift must not swallow a page-turn swipe.
         _dragOwner = _DragOwner.page;
       } else {
@@ -868,24 +865,34 @@ class _PagedReaderViewportState extends State<PagedReaderViewport>
         final pageDelta = previousOwner == null ? _totalDrag : delta;
         final zoom = _currentZoomOrNull;
         if (zoom == null) {
-          final dragDelta = previousOwner == null
-              ? _mainAxisDelta(_totalDrag)
-              : _mainAxisDelta(delta);
+          final dragDelta = _mainAxisDelta(pageDelta);
           _dragOwner = _DragOwner.pager;
           _applyPagerDragDelta(dragDelta);
-        } else if (!zoom.panBy(pageDelta) && _isMainAxisDrag(_totalDrag)) {
-          final dragDelta = previousOwner == null
-              ? _mainAxisDelta(_totalDrag)
-              : _mainAxisDelta(delta);
+        } else if (!zoom.panBy(pageDelta) &&
+            _isMainAxisDrag(_totalDrag) &&
+            _isMainAxisDrag(pageDelta) &&
+            _mainAxisDelta(pageDelta) != 0) {
+          final dragDelta = _mainAxisDelta(pageDelta);
           _dragOwner = _DragOwner.pager;
           _applyPagerDragDelta(dragDelta);
         }
         break;
       case _DragOwner.pager:
-        final dragDelta = previousOwner == null
-            ? _mainAxisDelta(_totalDrag)
-            : _mainAxisDelta(delta);
-        _applyPagerDragDelta(dragDelta);
+        final dragOffsetDelta = previousOwner == null ? _totalDrag : delta;
+        final dragDelta = _mainAxisDelta(dragOffsetDelta);
+        final nextOffset = _dragOffset + dragDelta;
+        final zoom = _currentZoomOrNull;
+        if (zoom != null &&
+            _dragOffset * nextOffset <= 0 &&
+            zoom.canPanBy(_mainAxisOffset(nextOffset))) {
+          if (_dragOffset != 0) {
+            setState(() => _dragOffset = 0);
+          }
+          _dragOwner = _DragOwner.page;
+          zoom.panBy(_replaceMainAxis(dragOffsetDelta, nextOffset));
+        } else {
+          _applyPagerDragDelta(dragDelta);
+        }
         break;
       case null:
         break;
@@ -1214,11 +1221,15 @@ class _PagedReaderViewportState extends State<PagedReaderViewport>
     final signedVelocity = -releaseVelocity * _axisSign;
     if (signedDistance.abs() > _touchSlop &&
         signedVelocity.abs() > _pageTurnVelocity) {
-      final forward = signedVelocity > 0;
-      _animateToDisplay(
-        _displayIndex + (forward ? 1 : -1),
-        enterAtLastPanel: widget.guidedReading && !forward,
-      );
+      if ((signedDistance > 0) == (signedVelocity > 0)) {
+        final forward = signedVelocity > 0;
+        _animateToDisplay(
+          _displayIndex + (forward ? 1 : -1),
+          enterAtLastPanel: widget.guidedReading && !forward,
+        );
+      } else {
+        _animateOffsetTo(0);
+      }
       return;
     }
 
@@ -1243,6 +1254,14 @@ class _PagedReaderViewportState extends State<PagedReaderViewport>
   double _mainAxisDelta(Offset offset) =>
       widget.axis == Axis.horizontal ? offset.dx : offset.dy;
 
+  Offset _mainAxisOffset(double delta) =>
+      widget.axis == Axis.horizontal ? Offset(delta, 0) : Offset(0, delta);
+
+  Offset _replaceMainAxis(Offset offset, double main) =>
+      widget.axis == Axis.horizontal
+      ? Offset(main, offset.dy)
+      : Offset(offset.dx, main);
+
   double _crossAxisDelta(Offset offset) =>
       widget.axis == Axis.horizontal ? offset.dy : offset.dx;
 
@@ -1252,6 +1271,7 @@ class _PagedReaderViewportState extends State<PagedReaderViewport>
   void _settlePagePan(Offset releaseVelocity) {
     final zoom = _currentZoomOrNull;
     if (zoom == null) return;
+    if (BrandColors.of(context).flat) return;
     final speed = releaseVelocity.distance;
     if (!zoom.isActive || speed < _panFlingVelocity) return;
 
@@ -2008,8 +2028,14 @@ class _PageZoomController extends ChangeNotifier {
   /// a letterboxed page can't be dragged into its own margin.
   Offset _maxPanAt(double scale) {
     final content = _content ?? _viewport;
-    final naturalX = math.max(0.0, (content.width * scale - _viewport.width) / 2);
-    final naturalY = math.max(0.0, (content.height * scale - _viewport.height) / 2);
+    final naturalX = math.max(
+      0.0,
+      (content.width * scale - _viewport.width) / 2,
+    );
+    final naturalY = math.max(
+      0.0,
+      (content.height * scale - _viewport.height) / 2,
+    );
     if (!allowGuidedCentering) {
       return Offset(naturalX, naturalY);
     }

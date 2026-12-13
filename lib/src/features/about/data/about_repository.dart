@@ -5,6 +5,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:graphql/client.dart';
@@ -16,18 +17,16 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../../constants/app_distribution.dart';
 import '../../../constants/db_keys.dart';
-import '../../../constants/endpoints.dart';
 import '../../../constants/urls.dart';
 import '../../../global_providers/global_providers.dart';
 import '../../../utils/extensions/custom_extensions.dart';
 import '../../../utils/misc/graphql_undefined_field.dart';
 import '../../../utils/mixin/shared_preferences_client_mixin.dart';
 import '../../settings/presentation/server/data/web_interface_repository.dart';
-import '../../settings/presentation/server/widget/client/server_port_tile/server_port_tile.dart';
-import '../../settings/presentation/server/widget/client/server_url_tile/server_url_tile.dart';
 import '../domain/about/about_dto.dart';
 import '../domain/server_update/server_update.dart';
 import '../presentation/about/controllers/about_controller.dart';
+import 'app_update.dart';
 import 'graphql/__generated__/about_webui.graphql.dart';
 import 'graphql/__generated__/query.graphql.dart';
 import 'hosted_web_update.dart';
@@ -65,9 +64,13 @@ class AboutRepository {
       .query$GetServerUpdate()
       .getData((a) => a.checkForServerUpdates.map((e) => e.toDto).toList());
 
-  Future<AsyncValue<Version?>> checkUpdate() async {
+  Future<AsyncValue<AppUpdateInfo?>> checkUpdate() async {
     if (isGooglePlayBuild) return const AsyncData(null);
     if (await isServerHosted?.call() ?? false) return const AsyncData(null);
+    if (!isGooglePlayBuild) await pruneStaleAppUpdate(packageInfo.version);
+    final abis = !isGooglePlayBuild && !kIsWeb && Platform.isAndroid
+        ? await fetchSupportedAbis()
+        : const <String>[];
     final gitResponse = await AsyncValue.guard<Map<String, dynamic>?>(
       () async => json.decode(
         (await http.get(
@@ -75,7 +78,7 @@ class AboutRepository {
         )).body,
       ),
     );
-    return gitResponse.copyWithData<Version?>((data) {
+    return gitResponse.copyWithData<AppUpdateInfo?>((data) {
       String? tag = data?["tag_name"];
       // Release tags are "v0.4.0"; pub_semver can't parse the leading "v".
       Version? latestReleaseBuildNumber = tag != null
@@ -86,7 +89,20 @@ class AboutRepository {
           latestReleaseBuildNumber
               .compareTo(packageBuildNumber)
               .isGreaterThan(0)) {
-        return latestReleaseBuildNumber;
+        AppUpdateAsset? asset;
+        if (!isGooglePlayBuild && !kIsWeb) {
+          if (Platform.isAndroid) {
+            asset = pickApkAsset(data?["assets"], abis);
+          } else if (Platform.isWindows) {
+            asset = pickWindowsAsset(data?["assets"]);
+          } else if (isLinuxX64) {
+            asset = pickLinuxAppImageAsset(data?["assets"]);
+          }
+        }
+        return AppUpdateInfo(
+          version: latestReleaseBuildNumber,
+          asset: asset,
+        );
       }
       return null;
     });
@@ -101,11 +117,15 @@ AboutRepository aboutRepository(Ref ref) {
   return AboutRepository(
     client: ref.watch(graphQlClientProvider),
     packageInfo: ref.watch(packageInfoProvider),
-    isServerHosted: () async {
-      await container.read(startupWebRevisionProvider.future);
-      return container.read(serverHostedWebProvider);
-    },
+    isServerHosted: () async => container.read(hostedWebProvider),
   );
+}
+
+@riverpod
+class CheckForUpdatesOnLaunch extends _$CheckForUpdatesOnLaunch
+    with SharedPreferenceClientMixin<bool> {
+  @override
+  bool? build() => initialize(DBKeys.checkForUpdatesOnLaunch);
 }
 
 /// Empty until the user opts to skip a release version.
@@ -130,29 +150,11 @@ class LastSeenWebUIVersion extends _$LastSeenWebUIVersion
   String? build() => initialize(DBKeys.webUIVersion);
 }
 
-final startupWebRevisionProvider = FutureProvider<String?>(
-  (ref) => kIsWeb ? readServedRevision() : null,
-);
-
-final serverHostedWebProvider = Provider<bool>(
-  (ref) => isServerHostedWeb(
-    isWeb: kIsWeb,
-    revision: ref.watch(startupWebRevisionProvider).value,
-    pageBase: kIsWeb ? webInitialServerUrl() : '',
-    serverUrl: Endpoints.baseApi(
-      baseUrl: ref.watch(serverUrlProvider),
-      port: ref.watch(serverPortProvider),
-      addPort: ref.watch(serverPortToggleProvider).ifNull(),
-      appendApiToUrl: false,
-    ),
-  ),
-);
-
 class WebBuildReloadRequired extends Notifier<bool> {
   @override
   bool build() => false;
   Future<void> check() async {
-    if (!ref.read(serverHostedWebProvider)) return;
+    if (!ref.read(hostedWebProvider)) return;
     final revision = await readServedRevision();
     String? flavor;
     try {

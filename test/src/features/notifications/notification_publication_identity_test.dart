@@ -95,6 +95,7 @@ class _Client extends NotificationBackgroundClient {
           thumbnailUrl: '/cover',
           coverVersion: null,
           categoryIds: <int>{},
+          hiddenByScanlatorFilter: false,
         ),
       ],
       hasNextPage: false,
@@ -137,6 +138,8 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
+    final previousPaths = PathProviderPlatform.instance;
+    addTearDown(() => PathProviderPlatform.instance = previousPaths);
     PathProviderPlatform.instance = _Directories(
       (await Directory.systemTemp.createTemp('notification-owner-')).path,
     );

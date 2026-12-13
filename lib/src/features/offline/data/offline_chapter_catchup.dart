@@ -60,6 +60,8 @@ bool _drainMissedDuringPass = false;
 @visibleForTesting
 void resetChapterCatchUpStateForTest() {
   _running = false;
+  _passWaiting = false;
+  _pullWaiting = false;
   _drainMissedDuringPass = false;
   awaitingServerDownloads.clear();
 }
@@ -301,10 +303,44 @@ Future<bool> _runWorkerObligations(OfflineRead read) async {
   }
 }
 
+// A pass or pull waiting for the download service to stop; later triggers
+// join it instead of queueing behind it.
+bool _passWaiting = false;
+bool _pullWaiting = false;
+
+/// Waits outside [OfflineRuntimeStorage.track], which a storage switch drains
+/// within seconds, for the download service to stop by itself: each revisited
+/// manga takes the download lock, which would pause it.
+Future<void Function()> _holdWhenServiceIdle(
+  ProviderContainer container,
+  String reason,
+) {
+  final current = container
+      .read(authCredentialsStoreProvider.notifier)
+      .captureSession();
+  return container
+      .read(backgroundDownloadControllerProvider)
+      .holdWhenServiceIdle(reason: reason, keepWaiting: current);
+}
+
 /// Single-flight; update triggers wait for the next pass, while drain events replay at this pass end.
-Future<void> runKeepRuleCatchUp(ProviderContainer container) => container
-    .read(offlineRuntimeStorageProvider.notifier)
-    .track(() => _runRunKeepRuleCatchUp(container));
+Future<void> runKeepRuleCatchUp(ProviderContainer container) async {
+  if (_passWaiting) return;
+  _passWaiting = true;
+  final void Function() release;
+  try {
+    release = await _holdWhenServiceIdle(container, 'catch-up');
+  } finally {
+    _passWaiting = false;
+  }
+  try {
+    await container
+        .read(offlineRuntimeStorageProvider.notifier)
+        .track(() => _runRunKeepRuleCatchUp(container));
+  } finally {
+    release();
+  }
+}
 
 Future<void> _runRunKeepRuleCatchUp(ProviderContainer container) async {
   final current = container
@@ -389,9 +425,24 @@ Future<void> _runRunKeepRuleCatchUp(ProviderContainer container) async {
 }
 
 /// Pulls server-fetch obligations after queue drain; mid-pass drain events replay at pass end.
-Future<void> pullAfterServerDownloads(ProviderContainer container) => container
-    .read(offlineRuntimeStorageProvider.notifier)
-    .track(() => _runPullAfterServerDownloads(container));
+Future<void> pullAfterServerDownloads(ProviderContainer container) async {
+  // A waiting pass pulls at its end.
+  if (_pullWaiting || _passWaiting) return;
+  _pullWaiting = true;
+  final void Function() release;
+  try {
+    release = await _holdWhenServiceIdle(container, 'server-pull');
+  } finally {
+    _pullWaiting = false;
+  }
+  try {
+    await container
+        .read(offlineRuntimeStorageProvider.notifier)
+        .track(() => _runPullAfterServerDownloads(container));
+  } finally {
+    release();
+  }
+}
 
 Future<void> _runPullAfterServerDownloads(ProviderContainer container) async {
   final current = container
@@ -542,55 +593,90 @@ Future<bool> _reconcileTracked(
   final manager = container.read(offlineDownloadManagerProvider);
   final coordinator = container.read(offlineDownloadCoordinatorProvider);
   if (manager == null || coordinator == null) return false;
-  return container.read(backgroundDownloadControllerProvider).withOwnership(
-    () async {
-      if (!current()) return false;
-      if (!await adoptWorkerObligations(container.read)) return false;
-      var enqueueFailed = false;
-      await reconcileMangaCore(
-        verifyPermission: () => verifyDownloadPermission(container.read),
-        onPermissionDenied: () async {
-          if (current()) await pauseDownloadsForPermission(container.read);
-        },
-        isCurrent: current,
-        db: container.read(offlineDatabaseProvider),
-        repo: container.read(offlineRepositoryProvider),
-        manager: manager,
-        coordinator: coordinator,
-        nets: container.read(safetyNetConfigProvider),
-        mangaId: mangaId,
-        sessionProtected: container.read(sessionReadChaptersProvider),
-        deleteWhileReadingSlots: container
-            .read(localDeleteSettingsProvider)
-            .deleteWhileReading,
-        newlyReadChapterIds: newlyReadChapterIds,
-        downloadProtectionWindow:
-            container.read(localDownloadProtectionWindowProvider) ?? false,
-        enqueueServerDownload: (ids) async {
-          if (!current()) throw StateError('Authentication session changed');
-          try {
-            await container
-                .read(downloadsRepositoryProvider)
-                .addChaptersBatchToDownloadQueue(ids);
-            // Failed enqueues create no drain edge to retry an obligation.
-            if (!current()) throw StateError('Authentication session changed');
-            awaitingServerDownloads.add(mangaId);
-          } catch (_) {
-            enqueueFailed = true;
-            rethrow;
-          }
-        },
-        removeFromWorker: (id, gen) async {
-          if (!current()) throw StateError('Authentication session changed');
-          final ctrl = container.read(backgroundDownloadControllerProvider);
-          await ctrl.onRemoved(id);
-          if (!current()) throw StateError('Authentication session changed');
-          await ctrl.recordChapterDeleted(id, gen);
-        },
+  final watch = Stopwatch()..start();
+  // Worker obligations can change the chapter states the plan reads.
+  if (await adoptWorkerObligations(container.read)) {
+    if (!current()) return false;
+    // The plan only decides whether to wait for the lock; the locked
+    // reconcile reads the settings and protections again.
+    final preview = await previewMangaReconcile(
+      db: container.read(offlineDatabaseProvider),
+      nets: container.read(safetyNetConfigProvider),
+      mangaId: mangaId,
+      serverDownloads: true,
+      sessionProtected: container.read(sessionReadChaptersProvider),
+      deleteWhileReadingSlots: container
+          .read(localDeleteSettingsProvider)
+          .deleteWhileReading,
+      newlyReadChapterIds: newlyReadChapterIds,
+      downloadProtectionWindow:
+          container.read(localDownloadProtectionWindowProvider) ?? false,
+    );
+    if (!preview.effective) {
+      logReconcileTiming(
+        'skip mangaId=$mangaId from=catch-up '
+        'planMs=${watch.elapsedMilliseconds}',
       );
-      if (!current()) return false;
-      await persistAwaitingServerDownloads(container.read);
-      return current() && !enqueueFailed;
-    },
+      return current();
+    }
+  }
+  final planMs = watch.elapsedMilliseconds;
+  final reconciled = await container
+      .read(backgroundDownloadControllerProvider)
+      .withOwnership(() async {
+        if (!current()) return false;
+        if (!await adoptWorkerObligations(container.read)) return false;
+        var enqueueFailed = false;
+        await reconcileMangaCore(
+          verifyPermission: () => verifyDownloadPermission(container.read),
+          onPermissionDenied: () async {
+            if (current()) await pauseDownloadsForPermission(container.read);
+          },
+          isCurrent: current,
+          db: container.read(offlineDatabaseProvider),
+          repo: container.read(offlineRepositoryProvider),
+          manager: manager,
+          coordinator: coordinator,
+          nets: container.read(safetyNetConfigProvider),
+          mangaId: mangaId,
+          sessionProtected: container.read(sessionReadChaptersProvider),
+          deleteWhileReadingSlots: container
+              .read(localDeleteSettingsProvider)
+              .deleteWhileReading,
+          newlyReadChapterIds: newlyReadChapterIds,
+          downloadProtectionWindow:
+              container.read(localDownloadProtectionWindowProvider) ?? false,
+          enqueueServerDownload: (ids) async {
+            if (!current()) throw StateError('Authentication session changed');
+            try {
+              await container
+                  .read(downloadsRepositoryProvider)
+                  .addChaptersBatchToDownloadQueue(ids);
+              // Failed enqueues create no drain edge to retry an obligation.
+              if (!current()) {
+                throw StateError('Authentication session changed');
+              }
+              awaitingServerDownloads.add(mangaId);
+            } catch (_) {
+              enqueueFailed = true;
+              rethrow;
+            }
+          },
+          removeFromWorker: (id, gen) async {
+            if (!current()) throw StateError('Authentication session changed');
+            final ctrl = container.read(backgroundDownloadControllerProvider);
+            await ctrl.onRemoved(id);
+            if (!current()) throw StateError('Authentication session changed');
+            await ctrl.recordChapterDeleted(id, gen);
+          },
+        );
+        if (!current()) return false;
+        await persistAwaitingServerDownloads(container.read);
+        return current() && !enqueueFailed;
+      });
+  logReconcileTiming(
+    'locked mangaId=$mangaId from=catch-up planMs=$planMs '
+    'totalMs=${watch.elapsedMilliseconds}',
   );
+  return reconciled;
 }

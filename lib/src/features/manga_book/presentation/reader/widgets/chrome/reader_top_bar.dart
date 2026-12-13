@@ -11,9 +11,11 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../../../../../../utils/desktop/desktop_fullscreen.dart';
 import '../../../../../../utils/extensions/custom_extensions.dart';
 import '../../../../../../utils/launch_url_in_web.dart';
 import '../../../../../../utils/misc/toast/toast.dart';
+import '../../../../../../utils/motion/reduce_motion.dart';
 import '../../../../../../utils/platform/platform_runtime.dart';
 import '../../../../../../utils/theme/brand.dart';
 import '../../../../../../widgets/server_image.dart';
@@ -55,7 +57,10 @@ class ReaderTopBar extends ConsumerWidget {
     final systemTopInset = MediaQuery.viewPaddingOf(context).top;
 
     return Material(
-      color: readerNavSurface(context.theme.colorScheme),
+      color: readerNavSurface(
+        context.theme.colorScheme,
+        flat: BrandColors.of(context).flat,
+      ),
       elevation: 0,
       child: Padding(
         padding:
@@ -91,7 +96,23 @@ class ReaderTopBar extends ConsumerWidget {
               chapterId: chapter.id,
               fallbackIsBookmarked: chapter.user.isBookmarked,
             ),
+            if (isDesktopPlatform)
+              ValueListenableBuilder<bool>(
+                valueListenable: desktopFullscreenNotifier,
+                builder: (context, isFullScreen, _) => IconButton(
+                  tooltip: isFullScreen
+                      ? context.l10n.exitFullscreen
+                      : context.l10n.enterFullscreen,
+                  icon: Icon(
+                    isFullScreen
+                        ? FluentIcons.full_screen_minimize_24_regular
+                        : FluentIcons.full_screen_maximize_24_regular,
+                  ),
+                  onPressed: toggleDesktopFullscreen,
+                ),
+              ),
             PopupMenuButton<String>(
+              popUpAnimationStyle: context.motionStyle,
               icon: const Icon(FluentIcons.more_vertical_24_regular),
               onSelected: (action) async {
                 switch (action) {

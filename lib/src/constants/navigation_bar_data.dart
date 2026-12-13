@@ -17,75 +17,49 @@ class NavigationBarData {
   final IconData icon;
   final IconData activeIcon;
   final NavMotion motion;
-
-  static final phoneNavList = [
-    NavigationBarData(
-      icon: FluentIcons.library_24_regular,
-      activeIcon: FluentIcons.library_24_filled,
-      motion: NavMotion.library,
-      label: (context) => context.l10n.library,
-    ),
-    NavigationBarData(
-      icon: FluentIcons.news_24_regular,
-      activeIcon: FluentIcons.news_24_filled,
-      motion: NavMotion.updates,
-      label: (context) => context.l10n.updates,
-    ),
-    NavigationBarData(
-      icon: FluentIcons.compass_northwest_24_regular,
-      activeIcon: FluentIcons.compass_northwest_24_filled,
-      motion: NavMotion.browse,
-      label: (context) => context.l10n.browse,
-    ),
-    NavigationBarData(
-      icon: FluentIcons.arrow_download_24_regular,
-      activeIcon: FluentIcons.arrow_download_24_filled,
-      motion: NavMotion.downloads,
-      label: (context) => context.l10n.downloads,
-    ),
-    NavigationBarData(
-      icon: FluentIcons.more_horizontal_24_regular,
-      activeIcon: FluentIcons.more_horizontal_24_filled,
-      motion: NavMotion.more,
-      label: (context) => context.l10n.more,
-    ),
-  ];
+  final int branchIndex;
 
   static final tabletNavList = [
     NavigationBarData(
       icon: FluentIcons.library_24_regular,
       activeIcon: FluentIcons.library_24_filled,
       motion: NavMotion.library,
+      branchIndex: 0,
       label: (context) => context.l10n.library,
     ),
     NavigationBarData(
       icon: FluentIcons.news_24_regular,
       activeIcon: FluentIcons.news_24_filled,
       motion: NavMotion.updates,
+      branchIndex: 1,
       label: (context) => context.l10n.updates,
     ),
     NavigationBarData(
       icon: FluentIcons.history_24_regular,
       activeIcon: FluentIcons.history_24_filled,
       motion: NavMotion.history,
+      branchIndex: 2,
       label: (context) => context.l10n.history,
     ),
     NavigationBarData(
       icon: FluentIcons.compass_northwest_24_regular,
       activeIcon: FluentIcons.compass_northwest_24_filled,
       motion: NavMotion.browse,
+      branchIndex: 3,
       label: (context) => context.l10n.browse,
     ),
     NavigationBarData(
       icon: FluentIcons.arrow_download_24_regular,
       activeIcon: FluentIcons.arrow_download_24_filled,
       motion: NavMotion.downloads,
+      branchIndex: 4,
       label: (context) => context.l10n.downloads,
     ),
     NavigationBarData(
       icon: FluentIcons.more_horizontal_24_regular,
       activeIcon: FluentIcons.more_horizontal_24_filled,
       motion: NavMotion.more,
+      branchIndex: 5,
       label: (context) => context.l10n.more,
     ),
   ];
@@ -96,46 +70,73 @@ class NavigationBarData {
       icon: FluentIcons.library_24_regular,
       activeIcon: FluentIcons.library_24_filled,
       motion: NavMotion.library,
+      branchIndex: 0,
       label: (context) => context.l10n.library,
     ),
     NavigationBarData(
       icon: FluentIcons.news_24_regular,
       activeIcon: FluentIcons.news_24_filled,
       motion: NavMotion.updates,
+      branchIndex: 1,
       label: (context) => context.l10n.updates,
     ),
     NavigationBarData(
       icon: FluentIcons.history_24_regular,
       activeIcon: FluentIcons.history_24_filled,
       motion: NavMotion.history,
+      branchIndex: 2,
       label: (context) => context.l10n.history,
     ),
     NavigationBarData(
       icon: FluentIcons.compass_northwest_24_regular,
       activeIcon: FluentIcons.compass_northwest_24_filled,
       motion: NavMotion.browse,
+      branchIndex: 3,
       label: (context) => context.l10n.browse,
     ),
     NavigationBarData(
       icon: FluentIcons.arrow_download_24_regular,
       activeIcon: FluentIcons.arrow_download_24_filled,
       motion: NavMotion.downloads,
+      branchIndex: 4,
       label: (context) => context.l10n.downloads,
     ),
   ];
 
-  static List<NavigationBarData> getNavList(BuildContext context) {
-    return context.windowSizeClass >= WindowSizeClass.medium
-        ? tabletNavList
-        : phoneNavList;
-  }
+  static bool isHistoryInCompactNav({
+    required bool showUpdates,
+    required bool showHistory,
+    required bool showDownloads,
+  }) => showHistory && !(showUpdates && showDownloads);
 
-  static final navList = phoneNavList;
+  static List<NavigationBarData> visibleNavList(
+    BuildContext context, {
+    required bool showUpdates,
+    bool showHistory = false,
+    required bool showDownloads,
+  }) {
+    final compact = context.windowSizeClass < WindowSizeClass.medium;
+    final includeHistory =
+        !compact ||
+        isHistoryInCompactNav(
+          showUpdates: showUpdates,
+          showHistory: showHistory,
+          showDownloads: showDownloads,
+        );
+    return [
+      for (final item in tabletNavList)
+        if ((showUpdates || item.motion != NavMotion.updates) &&
+            (includeHistory || item.motion != NavMotion.history) &&
+            (showDownloads || item.motion != NavMotion.downloads))
+          item,
+    ];
+  }
 
   NavigationBarData({
     required this.label,
     required this.icon,
     required this.activeIcon,
     required this.motion,
+    required this.branchIndex,
   });
 }

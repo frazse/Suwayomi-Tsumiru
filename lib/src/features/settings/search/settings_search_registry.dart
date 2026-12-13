@@ -18,13 +18,17 @@ import '../../../routes/router_config.dart';
 import '../../../utils/extensions/custom_extensions.dart';
 import '../../../utils/platform/is_android_native.dart';
 import '../../../utils/platform/platform_runtime.dart';
+import '../../about/data/hosted_web_update.dart';
 import '../../account/data/account_providers.dart';
 import '../../account/domain/account_access.dart';
+import '../../manga_book/presentation/reader/controller/reader_load_ahead.dart';
 import '../../notifications/controller/notification_settings_providers.dart';
 import '../../offline/data/background/catchup_settings.dart';
 import '../../offline/data/offline_repository.dart';
 import '../controller/server_controller.dart';
 import '../presentation/appearance/widgets/app_theme_selector/app_theme_providers.dart';
+import '../presentation/appearance/widgets/eink_mode/eink_mode_settings.dart';
+import '../presentation/appearance/widgets/navigation_bar/navigation_bar_settings.dart';
 import '../presentation/appearance/widgets/show_recommendations/show_recommendations_tile.dart';
 import '../presentation/backup/data/backup_settings_repository.dart';
 import '../presentation/backup/widgets/backup_flags/backup_flags_dialog.dart';
@@ -32,9 +36,11 @@ import '../presentation/downloads/data/delete_chapters_settings_repository.dart'
 import '../presentation/downloads/data/downloads_settings_repository.dart';
 import '../presentation/general/timeout_settings/timeout_settings_section.dart';
 import '../presentation/general/widgets/force_portrait_tile.dart';
+import '../presentation/general/widgets/hide_status_bar_tile.dart';
 import '../presentation/koreader_sync/data/koreader_sync_repository.dart';
 import '../presentation/reader/widgets/reader_force_horizontal_seekbar_tile/reader_force_horizontal_seekbar_tile.dart';
 import '../presentation/reader/widgets/reader_general_prefs/reader_general_prefs.dart';
+import '../presentation/reader/widgets/reader_mode_tile/reader_mode_tile.dart';
 import '../presentation/reader/widgets/reader_paged_prefs/reader_paged_prefs.dart';
 import '../presentation/reader/widgets/reader_volume_tap_tile/reader_volume_tap_tile.dart';
 import '../presentation/server/data/server_settings_repository.dart';
@@ -58,6 +64,13 @@ export 'settings_search_row.dart';
 /// Visibility gates must match tile mounting; register entries and highlight targets together.
 List<SettingsSearchEntry> get generalSettingsSearchEntries => [
   SettingsSearchEntry(
+    id: 'startScreen',
+    title: (l) => l.startScreen,
+    breadcrumb: (l) => l.general,
+    open: (c) => const GeneralSettingsRoute(highlight: 'startScreen').push(c),
+    visible: (_, _) => true,
+  ),
+  SettingsSearchEntry(
     id: 'quickSearch',
     title: (l) => l.quickSearch,
     breadcrumb: (l) => l.general,
@@ -71,6 +84,16 @@ List<SettingsSearchEntry> get generalSettingsSearchEntries => [
     open: (c) =>
         const GeneralSettingsRoute(highlight: 'lockToPortrait').push(c),
     visible: (_, c) => canForcePortrait(MediaQuery.sizeOf(c).shortestSide),
+  ),
+  SettingsSearchEntry(
+    id: 'hideStatusBarLargePortrait',
+    title: (l) => l.hideStatusBarLargePortrait,
+    subtitle: (l) => l.hideStatusBarLargePortraitSubtitle,
+    breadcrumb: (l) => l.general,
+    open: (c) => const GeneralSettingsRoute(
+      highlight: 'hideStatusBarLargePortrait',
+    ).push(c),
+    visible: (_, c) => canHideStatusBar(MediaQuery.sizeOf(c).shortestSide),
   ),
   SettingsSearchEntry(
     id: 'persistentSearchBar',
@@ -110,26 +133,35 @@ List<SettingsSearchEntry> get appearanceSettingsSearchEntries => [
     visible: (_, _) => true,
   ),
   SettingsSearchEntry(
+    id: 'einkMode',
+    title: (l) => l.einkMode,
+    breadcrumb: (l) => l.appearance,
+    open: (c) => const AppearanceSettingsRoute(highlight: 'einkMode').push(c),
+    visible: (_, _) => true,
+  ),
+  SettingsSearchEntry(
     id: 'appThemeMode',
     title: (l) => l.appTheme,
     breadcrumb: (l) => l.appearance,
     open: (c) =>
         const AppearanceSettingsRoute(highlight: 'appThemeMode').push(c),
-    visible: (_, _) => true,
+    visible: (ref, _) => !ref.watch(eInkModeProvider).ifNull(),
   ),
   SettingsSearchEntry(
     id: 'pureBlack',
     title: (l) => l.pureBlackAmoled,
     breadcrumb: (l) => l.appearance,
     open: (c) => const AppearanceSettingsRoute(highlight: 'pureBlack').push(c),
-    visible: (ref, _) => ref.watch(appThemeModeProvider) != ThemeMode.light,
+    visible: (ref, _) =>
+        !ref.watch(eInkModeProvider).ifNull() &&
+        ref.watch(appThemeModeProvider) != ThemeMode.light,
   ),
   SettingsSearchEntry(
     id: 'theme',
     title: (l) => l.appThemeTitle,
     breadcrumb: (l) => '${l.appearance} › ${l.appThemeTitle}',
     open: (c) => const AppearanceSettingsRoute(highlight: 'theme').push(c),
-    visible: (_, _) => true,
+    visible: (ref, _) => !ref.watch(eInkModeProvider).ifNull(),
   ),
   SettingsSearchEntry(
     id: 'customColor',
@@ -137,7 +169,9 @@ List<SettingsSearchEntry> get appearanceSettingsSearchEntries => [
     breadcrumb: (l) => '${l.appearance} › ${l.appThemeTitle}',
     open: (c) =>
         const AppearanceSettingsRoute(highlight: 'customColor').push(c),
-    visible: (ref, _) => ref.watch(appThemeKeyProvider) == AppTheme.custom,
+    visible: (ref, _) =>
+        !ref.watch(eInkModeProvider).ifNull() &&
+        ref.watch(appThemeKeyProvider) == AppTheme.custom,
   ),
   SettingsSearchEntry(
     id: 'mangaGridSize',
@@ -164,6 +198,14 @@ List<SettingsSearchEntry> get appearanceSettingsSearchEntries => [
     open: (c) => const AppearanceSettingsRoute(
       highlight: 'mangaThumbnailBackdrop',
     ).push(c),
+    visible: (ref, _) => !ref.watch(eInkModeProvider).ifNull(),
+  ),
+  SettingsSearchEntry(
+    id: 'showSeriesRating',
+    title: (l) => l.showRating,
+    breadcrumb: (l) => '${l.appearance} › ${l.seriesPage}',
+    open: (c) =>
+        const AppearanceSettingsRoute(highlight: 'showSeriesRating').push(c),
     visible: (_, _) => true,
   ),
   SettingsSearchEntry(
@@ -184,6 +226,46 @@ List<SettingsSearchEntry> get appearanceSettingsSearchEntries => [
       highlight: 'recommendsInOverflow',
     ).push(c),
     visible: (ref, _) => ref.watch(showRecommendationsProvider).ifNull(true),
+  ),
+  SettingsSearchEntry(
+    id: 'showNavUpdates',
+    title: (l) => l.showUpdatesInNav,
+    breadcrumb: (l) => '${l.appearance} › ${l.navigationBar}',
+    open: (c) =>
+        const AppearanceSettingsRoute(highlight: 'showNavUpdates').push(c),
+    visible: (_, c) => !c.usesDesktopShell,
+  ),
+  SettingsSearchEntry(
+    id: 'showNavHistory',
+    title: (l) => l.showHistoryInNav,
+    breadcrumb: (l) => '${l.appearance} › ${l.navigationBar}',
+    open: (c) =>
+        const AppearanceSettingsRoute(highlight: 'showNavHistory').push(c),
+    visible: (_, c) => !c.usesDesktopShell,
+  ),
+  SettingsSearchEntry(
+    id: 'showNavDownloads',
+    title: (l) => l.showDownloadsInNav,
+    breadcrumb: (l) => '${l.appearance} › ${l.navigationBar}',
+    open: (c) =>
+        const AppearanceSettingsRoute(highlight: 'showNavDownloads').push(c),
+    visible: (_, c) => !c.usesDesktopShell,
+  ),
+  SettingsSearchEntry(
+    id: 'navigationSide',
+    title: (l) => l.navigationSide,
+    breadcrumb: (l) => l.appearance,
+    open: (c) =>
+        const AppearanceSettingsRoute(highlight: 'navigationSide').push(c),
+    visible: (_, _) => canChooseNavigationSide(),
+  ),
+  SettingsSearchEntry(
+    id: 'alwaysShowNavLabels',
+    title: (l) => l.alwaysShowNavLabels,
+    breadcrumb: (l) => '${l.appearance} › ${l.navigationBar}',
+    open: (c) =>
+        const AppearanceSettingsRoute(highlight: 'alwaysShowNavLabels').push(c),
+    visible: (_, c) => !c.usesDesktopShell,
   ),
 ];
 
@@ -440,7 +522,9 @@ List<SettingsSearchEntry> get readerSettingsSearchEntries => [
     title: (l) => l.flashDuration,
     breadcrumb: (l) => '${l.reader} › ${l.readerGroupEInk}',
     open: (c) => const ReaderSettingsRoute(highlight: 'flashDuration').push(c),
-    visible: (ref, _) => ref.watch(flashOnPageChangeProvider).ifNull(false),
+    visible: (ref, _) =>
+        ref.watch(flashOnPageChangeProvider).ifNull(false) &&
+        !ref.watch(einkNativeRefreshActiveProvider),
   ),
   SettingsSearchEntry(
     id: 'flashEvery',
@@ -454,7 +538,9 @@ List<SettingsSearchEntry> get readerSettingsSearchEntries => [
     title: (l) => l.flashWith,
     breadcrumb: (l) => '${l.reader} › ${l.readerGroupEInk}',
     open: (c) => const ReaderSettingsRoute(highlight: 'flashWith').push(c),
-    visible: (ref, _) => ref.watch(flashOnPageChangeProvider).ifNull(false),
+    visible: (ref, _) =>
+        ref.watch(flashOnPageChangeProvider).ifNull(false) &&
+        !ref.watch(einkNativeRefreshActiveProvider),
   ),
   SettingsSearchEntry(
     id: 'alwaysShowChapterTransition',
@@ -489,6 +575,16 @@ List<SettingsSearchEntry> get readerSettingsSearchEntries => [
     breadcrumb: (l) => '${l.reader} › ${l.readerGroupReading}',
     open: (c) => const ReaderSettingsRoute(highlight: 'feedbackToasts').push(c),
     visible: (_, _) => true,
+  ),
+  SettingsSearchEntry(
+    id: 'loadAheadOnlyOverWifi',
+    title: (l) => l.loadAheadOnlyOverWifi,
+    subtitle: (l) => l.loadAheadOnlyOverWifiSubtitle,
+    breadcrumb: (l) => '${l.reader} › ${l.readerGroupReading}',
+    open: (c) => const ReaderSettingsRoute(
+      highlight: 'loadAheadOnlyOverWifi',
+    ).push(c),
+    visible: (_, _) => supportsLoadAheadOnlyOverWifi(),
   ),
   SettingsSearchEntry(
     id: 'mouseScrollSpeed',
@@ -693,6 +789,16 @@ List<SettingsSearchEntry> get readerSettingsSearchEntries => [
     open: (c) =>
         const ReaderSettingsRoute(highlight: 'webtoonScaleType').push(c),
     visible: (_, _) => true,
+  ),
+  SettingsSearchEntry(
+    id: 'pageGap',
+    title: (l) => l.pageGap,
+    breadcrumb: (l) => '${l.reader} › ${l.readerGroupWebtoonViewer}',
+    open: (c) => const ReaderSettingsRoute(highlight: 'pageGap').push(c),
+    visible: (ref, _) =>
+        (ref.watch(readerModeKeyProvider) ??
+            ReaderMode.singleHorizontalRTL) ==
+        ReaderMode.continuousVertical,
   ),
   SettingsSearchEntry(
     id: 'longStripWidthLimit',
@@ -1890,21 +1996,22 @@ List<SettingsSearchEntry> get connectionSettingsSearchEntries => [
     title: (l) => l.serverUrl,
     breadcrumb: (l) => '${l.connection} › ${l.server}',
     open: (c) => const ConnectionRoute(highlight: 'serverUrl').push(c),
-    visible: (_, _) => true,
+    visible: (ref, _) => !ref.watch(hostedWebProvider),
   ),
   SettingsSearchEntry(
     id: 'serverLanUrl',
     title: (l) => l.serverLanUrl,
     breadcrumb: (l) => '${l.connection} › ${l.server}',
     open: (c) => const ConnectionRoute(highlight: 'serverLanUrl').push(c),
-    visible: (ref, _) => ref.watch(serverLanUrlProvider) != null,
+    visible: (ref, _) =>
+        !ref.watch(hostedWebProvider) && ref.watch(serverLanUrlProvider) != null,
   ),
   SettingsSearchEntry(
     id: 'authentication',
     title: (l) => l.authType,
     breadcrumb: (l) => '${l.connection} › ${l.accountTitle}',
     open: (c) => const ConnectionRoute(highlight: 'authentication').push(c),
-    visible: (_, _) => true,
+    visible: (ref, _) => !ref.watch(hostedWebProvider),
   ),
   SettingsSearchEntry(
     id: 'customHeaders',
@@ -2066,6 +2173,18 @@ List<SettingsSearchEntry> get trackingSettingsSearchEntries => [
   ),
 ];
 
+List<SettingsSearchEntry> get aboutSettingsSearchEntries => [
+  SettingsSearchEntry(
+    id: 'checkForUpdatesOnLaunch',
+    title: (l) => l.checkForUpdatesOnLaunch,
+    breadcrumb: (l) => l.about,
+    open: (c) => const AboutRoute(
+      highlight: 'checkForUpdatesOnLaunch',
+    ).push(c),
+    visible: (ref, _) => !isGooglePlayBuild && !ref.watch(hostedWebProvider),
+  ),
+];
+
 /// Keeps server providers alive for the open search, even when matching stops at local results.
 void pinSettingsSearchProviders(WidgetRef ref) {
   ref.watch(settingsProvider);
@@ -2095,4 +2214,5 @@ List<SettingsSearchEntry> get allSettingsSearchEntries => [
   ...connectionSettingsSearchEntries,
   ...syncSettingsSearchEntries,
   ...trackingSettingsSearchEntries,
+  ...aboutSettingsSearchEntries,
 ];

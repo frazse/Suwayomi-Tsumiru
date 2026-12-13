@@ -165,6 +165,9 @@
   "@offsetDoublePages": {
     "description": "Paged reader toggle: shift double-page pairing by one"
   },
+  "@pageGap": {
+    "description": "Slider title for the gap between pages in Long strip with gaps"
+  },
   "@pageLayout": {
     "description": "Section label for the paged page-layout chip row"
   },
@@ -1298,6 +1301,14 @@
   "addToLibrary": "Add to library",
   "advanced": "Advanced",
   "animatePageTransitions": "Animate page transitions",
+  "loadAheadOnlyOverWifi": "Load ahead only on Wi-Fi",
+  "@loadAheadOnlyOverWifi": {
+    "description": "Reader toggle: limit preloading to nearby pages on mobile data"
+  },
+  "loadAheadOnlyOverWifiSubtitle": "Saves mobile data by loading only the pages near the one you're reading",
+  "@loadAheadOnlyOverWifiSubtitle": {
+    "description": "Subtitle for Load ahead only on Wi-Fi reader toggle"
+  },
   "appLanguage": "App language",
   "appTheme": "Theme mode",
   "appearance": "Appearance",
@@ -1391,6 +1402,7 @@
   "invertWidePageRotation": "Invert rotation of wide pages",
   "navigateToPan": "Pan wide images",
   "offsetDoublePages": "Offset double spreads",
+  "pageGap": "Page gap",
   "pageLayout": "Page layout",
   "pageLayoutAutomatic": "Automatic",
   "pageLayoutDoublePages": "Double pages",
@@ -1445,6 +1457,14 @@
   "leftHandedVerticalSeekbar": "Left-handed vertical seekbar",
   "readerBackgroundColor": "Background color",
   "readerFullscreen": "Fullscreen",
+  "enterFullscreen": "Enter fullscreen",
+  "@enterFullscreen": {
+    "description": "Tooltip for entering desktop fullscreen mode"
+  },
+  "exitFullscreen": "Exit fullscreen",
+  "@exitFullscreen": {
+    "description": "Tooltip for exiting desktop fullscreen mode"
+  },
   "showActionsOnLongTap": "Show actions on long tap",
   "showContentInCutoutArea": "Show content in cutout area",
   "showPageNumber": "Show page number",
@@ -1492,6 +1512,10 @@
   "categoryTabs": "Show category tabs",
   "@categoryTabs": {
     "description": "Library Group checkbox to show or hide the category tab bar in Tabs mode"
+  },
+  "showAllCategoryTab": "Show All tab",
+  "@showAllCategoryTab": {
+    "description": "Library Group checkbox to show an All tab combining every visible category when there are multiple categories"
   },
   "categoryVisibilityDeviceOnly": "Changed on this device only until you reconnect",
   "@categoryVisibilityDeviceOnly": {
@@ -1573,6 +1597,10 @@
   "chapterSortUploadDate": "By upload date",
   "checkForServerUpdates": "Check for server updates",
   "checkForUpdates": "Check for updates",
+  "checkForUpdatesOnLaunch": "Check for updates on launch",
+  "@checkForUpdatesOnLaunch": {
+    "description": "About setting toggle to check GitHub for new app releases when the app starts"
+  },
   "clearCache": "Clear cache",
   "clearCookiesAndCache": "Clear cookies and cache",
   "clearedWebViewCookiesAndCache": "Cleared WebView cookies and cache",
@@ -1687,6 +1715,27 @@
   "debugLogs": "Debug logs",
   "defaultCategory": "Default category when adding new manga to library",
   "defaultCategoryOnAdd": "Default category",
+  "defaultCategoryOption": "Default",
+  "@defaultCategoryOption": {
+    "description": "Option representing the built-in uncategorised Default category"
+  },
+  "useGlobalDefault": "Use global default",
+  "@useGlobalDefault": {
+    "description": "Option in per-source default category picker to inherit the global library setting"
+  },
+  "useGlobalDefaultWithValue": "Use global default ({value})",
+  "@useGlobalDefaultWithValue": {
+    "description": "Subtitle showing that a source inherits the global default category",
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "categoryAssignFailed": "Added to library, but couldn't assign category",
+  "@categoryAssignFailed": {
+    "description": "Error toast when bulk-adding succeeds but applying categories fails"
+  },
   "defaultFolderPath": "Default",
   "alwaysAsk": "Always ask",
   "setCategories": "Set categories",
@@ -1977,6 +2026,15 @@
   "downloadLocationHint": "Folder on the server where downloads are saved.",
   "downloaded": "Downloaded",
   "downloading": "Downloading",
+  "downloadingWithProgress": "Downloading ({percent}%)",
+  "@downloadingWithProgress": {
+    "description": "Update download button while APK bytes arrive",
+    "placeholders": {
+      "percent": {
+        "type": "int"
+      }
+    }
+  },
   "downloadNextChapter": "Next chapter",
   "@downloadNextChapter": {
     "description": "Bulk-download menu item: queue the next single chapter after the last read."
@@ -2000,9 +2058,21 @@
   "edit": "Edit",
   "editCategory": "Edit category",
   "editNotes": "Edit notes",
+  "einkMode": "E-ink mode",
+  "einkModeTurnOnTitle": "Turn on E-ink mode?",
+  "einkModeTurnOnMessage": "This changes your theme, page transitions, reader background and page flash. Turning it off puts them back.",
+  "einkModeTurnOn": "Turn on",
+  "einkModeTurnOff": "Turn off",
+  "einkModeOnTitle": "E-ink mode is on",
+  "einkModeOnMessage": "Tsumiru found an e-ink screen and switched to a black and white look with no animations. You can change this in Settings > Appearance.",
+  "einkModeOnBooxNote": "On Boox, turn off freezing for Tsumiru in the Apps screen's Freeze settings so library updates can run in the background.",
+  "einkOfferTitle": "Turn on E-ink mode?",
+  "einkOfferMessage": "This looks like an e-ink reader. E-ink mode switches to a black and white look with no animations and changes your reader background and page flash. You can change this later in Settings > Appearance.",
+  "einkOfferTurnOn": "Turn on",
   "hideCategory": "Hide category",
   "showCategory": "Show category",
   "showUpdateProgressBanner": "Show update progress banner",
+  "showUpdatesBadge": "Show unread count on Updates icon",
   "libraryPersistentSearchBar": "Persistent search bar",
   "@libraryPersistentSearchBar": {
     "description": "Library setting: always show the search bar under the app bar instead of behind the search button"
@@ -2057,6 +2127,10 @@
   "informAboutAvailableUpdate": "Inform about available update",
   "informAboutVersionUpdate": "Inform about version update",
   "inLibrary": "In library",
+  "inAppUpdateFailed": "Couldn't get the update. Retry, or get it on GitHub.",
+  "@inAppUpdateFailed": {
+    "description": "Error line in the app update dialog when the in-app APK download or install fails"
+  },
   "includeCategories": "Categories",
   "includeChapters": "Chapters",
   "includeHistory": "History",
@@ -2204,6 +2278,7 @@
   "mangaStatusPublishingFinished": "Publishing finished",
   "mangaStatusUnknown": "Unknown",
   "missingExtension": "Missing extensions",
+  "missingTrackers": "Trackers not logged into",
   "more": "More",
   "moveToBottom": "Move to bottom",
   "moveToTop": "Move to top",
@@ -2325,6 +2400,34 @@
   "@showRecommendationsSubtitle": {
     "description": "Subtitle for the show recommendations setting"
   },
+  "showRating": "Show rating",
+  "@showRating": {
+    "description": "Appearance setting toggling the star rating selector on the series page"
+  },
+  "navigationBar": "Navigation bar",
+  "@navigationBar": {
+    "description": "Appearance settings section heading for navigation bar toggles"
+  },
+  "showUpdatesInNav": "Show Updates in navigation bar",
+  "@showUpdatesInNav": {
+    "description": "Appearance setting toggling the Updates tab in the navigation bar"
+  },
+  "showHistoryInNav": "Show History in navigation bar",
+  "@showHistoryInNav": {
+    "description": "Appearance setting toggling the History tab in the navigation bar"
+  },
+  "showDownloadsInNav": "Show Downloads in navigation bar",
+  "@showDownloadsInNav": {
+    "description": "Appearance setting toggling the Downloads tab in the navigation bar"
+  },
+  "navBarMaxTabsHint": "Turn off another tab to add this one",
+  "@navBarMaxTabsHint": {
+    "description": "Hint shown on a disabled optional navigation bar toggle when the 5-tab phone limit is reached"
+  },
+  "alwaysShowNavLabels": "Always show navigation labels",
+  "@alwaysShowNavLabels": {
+    "description": "Appearance setting toggling whether unselected navigation bar items show text labels"
+  },
   "noPropFound": "No {prop} found",
   "noResultFound": "No results found",
   "noServerFound": "No server found on your local network",
@@ -2404,6 +2507,24 @@
   "openOnServer": "Open in web UI",
   "or": "or",
   "page": "Page: {number}",
+  "pageNumber": "Page {current}",
+  "@pageNumber": {
+    "description": "Current page label when total page count is unknown",
+    "placeholders": {
+      "current": {
+        "type": "int",
+        "example": "1"
+      }
+    }
+  },
+  "goToPage": "Go to page",
+  "@goToPage": {
+    "description": "Title of the dialog to jump to a specific page"
+  },
+  "go": "Go",
+  "@go": {
+    "description": "Confirm button label for jumping to a page"
+  },
   "pageOfTotal": "Page {current} of {total}",
   "@pageOfTotal": {
     "description": "Tooltip on the current chapter's progress line",
@@ -2510,6 +2631,7 @@
   "migrateChapters": "Migrate chapters",
   "migrateCategories": "Migrate categories",
   "migrateDownloads": "Migrate downloads",
+  "migrationDeleteOldDownloads": "Delete downloads of current entry after migration",
   "migrateTracking": "Migrate tracking",
   "migrateReaderSettings": "Reader settings",
   "migrateOfflineSettings": "Keep-offline rule",
@@ -2556,6 +2678,8 @@
   "migrationHideUnmatched": "Hide entries with no match",
   "migrationHideWithoutUpdates": "Hide entries without new chapters",
   "migrationHideWithoutUpdatesSubtitle": "Hide series where the new source has no more chapters.",
+  "migrationDeepSearch": "Advanced search mode",
+  "migrationDeepSearchSubtitle": "Breaks down the title into keywords for a wider search",
   "migrationPickSourceTitle": "Migrate off a source",
   "migrationFilterObsolete": "Show obsolete only",
   "migrationSortMode": "Sort mode",
@@ -2919,6 +3043,7 @@
   "crashLogCleared": "Debug log cleared",
   "crashLogCopied": "Debug log copied to clipboard",
   "noCrashLog": "No debug log found",
+  "verboseLogging": "Verbose logging",
   "serverUrl": "Server URL",
   "serverUrlHintText": "Server URL",
   "addLocalNetworkAddress": "Add a local network address",
@@ -3716,6 +3841,10 @@
   "@hotkeyOpenDownloads": {
     "description": "Hotkey action"
   },
+  "hotkeyToggleFullscreen": "Toggle fullscreen",
+  "@hotkeyToggleFullscreen": {
+    "description": "Hotkey action"
+  },
   "hotkeyOpenSearch": "Search",
   "@hotkeyOpenSearch": {
     "description": "Hotkey action"
@@ -3747,6 +3876,10 @@
   "hotkeyReaderToggleMenu": "Toggle menu",
   "@hotkeyReaderToggleMenu": {
     "description": "Reader hotkey action"
+  },
+  "hotkeyReaderZoom": "Zoom in/out",
+  "@hotkeyReaderZoom": {
+    "description": "Reader hotkey action shown as a modifier plus scroll"
   },
   "extensionStores": "Extension stores",
   "@extensionStores": {
@@ -3979,6 +4112,7 @@
   },
   "notificationDownloadsPausedBudget": "Android's background download limit was reached. Open Tsumiru to try again.",
   "accountRegistrationTitle": "Create account",
+  "accountUseInviteCode": "Use invite code",
   "accountRecoveryTitle": "Reset password",
   "accountRegistrationCode": "Registration code",
   "accountRecoveryCode": "Recovery code",
@@ -4007,6 +4141,7 @@
   "accountRoleUnknown": "Unknown role",
   "accountSignOut": "Sign out",
   "accountSignOutConfirmation": "Sign out of this account? Your downloaded chapters will stay on this device.",
+  "accountSignOutConfirmationWeb": "Sign out of this account?",
   "accountPermissionInstallExtensions": "Install extensions",
   "accountPermissionInstallExternalExtensions": "Install extension files",
   "accountPermissionUninstallExtensions": "Uninstall extensions",
@@ -4332,6 +4467,14 @@
     }
   },
   "webInterfaceInstalled": "Web interface update installed.",
+  "webInterfaceSwitched": "Now serving {name}.",
+  "@webInterfaceSwitched": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "webInterfaceUpdateFailed": "The server could not install the web interface update. Check the server logs and try again.",
   "webInterfaceError": "Web interface: {error}",
   "@webInterfaceError": {
@@ -4381,6 +4524,34 @@
   "lockToPortrait": "Lock to portrait",
   "@lockToPortrait": {
     "description": "General setting: lock the app to portrait orientation"
+  },
+  "startScreen": "Start screen",
+  "@startScreen": {
+    "description": "General setting for the initial tab shown when opening the app"
+  },
+  "hideStatusBarLargePortrait": "Hide status bar in portrait",
+  "@hideStatusBarLargePortrait": {
+    "description": "General setting: hide the system status bar (clock, battery) on large screens held upright"
+  },
+  "hideStatusBarLargePortraitSubtitle": "On tablets and unfolded phones held upright, use the full height",
+  "@hideStatusBarLargePortraitSubtitle": {
+    "description": "Subtitle for hideStatusBarLargePortrait"
+  },
+  "navigationSide": "Navigation side",
+  "@navigationSide": {
+    "description": "Setting title for the side of the screen that holds navigation on tablets and unfolded phones"
+  },
+  "navigationSideDefault": "Default",
+  "@navigationSideDefault": {
+    "description": "Navigation side option that follows the app language direction"
+  },
+  "navigationSideLeft": "Left",
+  "@navigationSideLeft": {
+    "description": "Navigation side option that places navigation on the left edge"
+  },
+  "navigationSideRight": "Right",
+  "@navigationSideRight": {
+    "description": "Navigation side option that places navigation on the right edge"
   },
   "recommendationsLoadFailed": "Couldn't load recommendations from {provider}. Try again later.",
   "@recommendationsLoadFailed": {

@@ -19,9 +19,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:workmanager/workmanager.dart';
 
 import 'src/constants/brand_icons.dart';
+import 'src/constants/db_keys.dart';
 import 'src/constants/enum.dart';
 import 'src/constants/inter_license.dart';
 import 'src/constants/timeout_constants.dart';
+import 'src/features/about/data/hosted_web_update.dart';
 import 'src/features/about/presentation/about/controllers/about_controller.dart';
 import 'src/features/account/data/account_bootstrap.dart';
 import 'src/features/account/data/account_session_startup.dart';
@@ -47,8 +49,10 @@ import 'src/features/offline/data/offline_repository.dart';
 import 'src/features/offline/data/offline_runtime_storage.dart';
 import 'src/features/offline/data/offline_server_identity_repository.dart';
 import 'src/features/onboarding/data/onboarding_complete.dart';
+import 'src/features/onboarding/data/server_resolver.dart';
 import 'src/features/settings/data/grid_cover_preference_migration.dart';
 import 'src/features/settings/data/reader_animation_preference_migration.dart';
+import 'src/features/settings/presentation/appearance/widgets/eink_mode/eink_mode_settings.dart';
 import 'src/features/settings/presentation/reader/widgets/reader_paged_prefs/reader_paged_prefs.dart';
 import 'src/features/settings/presentation/server/widget/client/server_port_tile/server_port_tile.dart';
 import 'src/features/settings/presentation/server/widget/client/server_url_tile/hosted_base_uri.dart';
@@ -70,7 +74,9 @@ import 'src/utils/desktop/desktop_window.dart';
 import 'src/utils/extensions/custom_extensions.dart';
 import 'src/utils/hive/graphql_cache_guard.dart';
 import 'src/utils/misc/toast/toast.dart';
+import 'src/utils/network/first_endpoint_selection.dart';
 import 'src/utils/network/graphql_errors.dart';
+import 'src/utils/platform/eink_device.dart';
 import 'src/utils/platform/is_flatpak.dart';
 import 'src/utils/soft_clear_image_cache.dart';
 import 'src/widgets/app_error_app.dart';
@@ -134,7 +140,32 @@ Future<void> _startApp() async {
   }
   GoRouter.optionURLReflectsImperativeAPIs = true;
 
-  final container = _createSessionContainer(packageInfo, sharedPreferences);
+  var hostedWeb = false;
+  var hostedProbeResult = HostedProbeResult.unknown;
+  Future<HostedProbeResult>? backgroundHostedProbe;
+  if (kIsWeb) {
+    final pageBase = webInitialServerUrl();
+    if (sharedPreferences.getBool(kHostedWebKey) == true) {
+      hostedWeb = true;
+      backgroundHostedProbe = probeHostedWeb(
+        sharedPreferences,
+        baseUrl: pageBase,
+      );
+    } else {
+      hostedProbeResult = await probeHostedWeb(
+        sharedPreferences,
+        baseUrl: pageBase,
+      );
+      hostedWeb = hostedProbeResult.isHosted;
+    }
+  }
+
+  final container = _createSessionContainer(
+    packageInfo,
+    sharedPreferences,
+    hostedWeb: hostedWeb,
+    hostedProbeResult: hostedProbeResult,
+  );
 
   final secure = container.read(secureStorageProvider);
 
@@ -190,7 +221,34 @@ Future<void> _startApp() async {
   }
 
   try {
-    await seedFirstRunPreferences(sharedPreferences);
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      final detectionDone =
+          sharedPreferences.getBool(DBKeys.einkDetectionDone.name) == true;
+      final savedDevice = sharedPreferences.getString(DBKeys.einkDevice.name);
+      var runDetection =
+          !detectionDone || savedDevice == null || savedDevice.isEmpty;
+      Map<String, String>? info;
+      if (!runDetection) {
+        info = await einkDeviceInfo().timeout(
+          const Duration(seconds: 2),
+          onTimeout: () => null,
+        );
+        runDetection = info != null && einkDeviceString(info) != savedDevice;
+      }
+      if (runDetection) {
+        info ??= await einkDeviceInfo().timeout(
+          const Duration(seconds: 2),
+          onTimeout: () => null,
+        );
+        await applyEinkDetectionResult(sharedPreferences, info);
+      }
+    }
+  } catch (e, st) {
+    debugPrint('e-ink detection failed: $e\n$st');
+  }
+
+  try {
+    await seedFirstRunPreferences(sharedPreferences, hosted: hostedWeb);
   } catch (e, st) {
     debugPrint('onboarding migration failed: $e\n$st');
   }
@@ -256,6 +314,12 @@ Future<void> _startApp() async {
     debugPrint('badge preference migration failed: $e\n$st');
   }
 
+  try {
+    await maybeDisableEinkModeForNewDevice(sharedPreferences);
+  } catch (e, st) {
+    debugPrint('e-ink device check failed: $e\n$st');
+  }
+
   // Preload auth before image requests can cache tokenless 401s; sequential reads avoid repeated keychain prompts.
   try {
     await container.read(authCredentialsStoreProvider.future);
@@ -263,6 +327,29 @@ Future<void> _startApp() async {
     await container.read(customHttpHeadersProvider.future);
   } catch (e, st) {
     debugPrint('auth preload failed, falling back to empty state: $e\n$st');
+  }
+
+  if (hostedWeb) {
+    try {
+      await repairHostedServerAddress(container);
+    } catch (e, st) {
+      debugPrint('hosted server address repair failed: $e\n$st');
+    }
+    if (backgroundHostedProbe == null) {
+      try {
+        await applyHostedSignInMode(container, hostedProbeResult);
+      } catch (e, st) {
+        debugPrint('hosted sign-in sync failed: $e\n$st');
+      }
+    }
+  }
+
+  // A refresh due at launch fires before the resolver starts (it waits for
+  // the account session); announcing the selection keeps that refresh off a
+  // saved LAN address this network may not reach.
+  if (!hostedWeb &&
+      (container.read(serverLanUrlProvider)?.trim().isNotEmpty ?? false)) {
+    container.read(firstEndpointSelectionProvider).announce();
   }
 
   // Start proactive auth refresh before any image request can use an expired token.
@@ -278,7 +365,11 @@ Future<void> _startApp() async {
     debugPrint('test-config seed failed: $e\n$st');
   }
 
-  await CatchupStateStore(sharedPreferences).setIdentityAuthorized(false);
+  // Hold new background work until this launch verifies the server, without
+  // stopping work already running: the address cannot change while the app
+  // is closed, each background run verifies the server instance it reaches,
+  // and an identity change left halfway is still revoked by its own flag.
+  await CatchupStateStore(sharedPreferences).setLaunchHold(true);
   try {
     await restoreAccountSession(container);
     _logBoot(
@@ -293,8 +384,28 @@ Future<void> _startApp() async {
     );
   }
   container.read(authCredentialsStoreProvider.notifier).activateSession();
-  container.read(serverEndpointResolverProvider.notifier);
+  if (!hostedWeb) {
+    container.read(serverEndpointResolverProvider.notifier);
+  }
   var activeContainer = container;
+  if (backgroundHostedProbe != null) {
+    unawaited(
+      backgroundHostedProbe.then((result) async {
+        hostedProbeResult = result;
+        final target = activeContainer;
+        try {
+          target
+              .read(hostedWebProbeResultProvider.notifier)
+              .update(result);
+          if (hostedWeb) {
+            await applyHostedSignInMode(target, result);
+          }
+        } catch (e, st) {
+          debugPrint('hosted background probe sync failed: $e\n$st');
+        }
+      }),
+    );
+  }
   var startup = AccountSessionStartup(container)..start();
   _setupDeepLinkListener(() => activeContainer);
 
@@ -309,6 +420,8 @@ Future<void> _startApp() async {
     final next = _createSessionContainer(
       packageInfo,
       sharedPreferences,
+      hostedWeb: hostedWeb,
+      hostedProbeResult: hostedProbeResult,
       coverCache: previous.read(coverCacheManagerProvider),
     );
     OfflineStorage? transferred;
@@ -325,6 +438,8 @@ Future<void> _startApp() async {
       next
           .read(needsReauthProvider.notifier)
           .set(previous.read(needsReauthProvider));
+      // A session restart follows a real account or server change, so
+      // running work must stop too: revoke and advance the epoch.
       await CatchupStateStore(sharedPreferences).setIdentityAuthorized(false);
       next
           .read(accountStorageRecoveryProvider.notifier)
@@ -335,11 +450,23 @@ Future<void> _startApp() async {
           .replace(drain: () async {}, open: () async => transferred);
       next.read(authCredentialsStoreProvider.notifier).activateSession();
       next.read(authCoordinatorProvider.notifier);
-      next.read(serverEndpointResolverProvider.notifier);
+      if (!hostedWeb) {
+        next.read(serverEndpointResolverProvider.notifier);
+      }
       nextStartup = AccountSessionStartup(next);
       nextStartup.start();
       startup = nextStartup;
       activeContainer = next;
+      next
+          .read(hostedWebProbeResultProvider.notifier)
+          .update(hostedProbeResult);
+      if (hostedWeb && hostedProbeResult != HostedProbeResult.unknown) {
+        try {
+          await applyHostedSignInMode(next, hostedProbeResult);
+        } catch (e, st) {
+          debugPrint('hosted sign-in sync failed: $e\n$st');
+        }
+      }
       return next;
     } catch (_) {
       nextStartup?.dispose();
@@ -407,6 +534,8 @@ Future<void> _startApp() async {
 ProviderContainer _createSessionContainer(
   PackageInfo packageInfo,
   SharedPreferences preferences, {
+  required bool hostedWeb,
+  HostedProbeResult hostedProbeResult = HostedProbeResult.unknown,
   CacheManager? coverCache,
 }) => ProviderContainer(
   observers: [ProviderFailureLogger()],
@@ -416,6 +545,10 @@ ProviderContainer _createSessionContainer(
   overrides: [
     packageInfoProvider.overrideWithValue(packageInfo),
     sharedPreferencesProvider.overrideWithValue(preferences),
+    hostedWebProvider.overrideWithValue(hostedWeb),
+    hostedWebProbeResultProvider.overrideWith(
+      () => HostedWebProbeResult(hostedProbeResult),
+    ),
     if (coverCache != null)
       coverCacheManagerProvider.overrideWithValue(coverCache),
     authSessionTransitionProvider.overrideWith(
@@ -435,6 +568,7 @@ void _logBoot(String stage) {
 Future<void> _setUpCrashReporting() async {
   _crashLogPath = await initCrashLog();
   setDiagnosticSink((line) => writeCrashLog(_crashLogPath, line));
+  setDetailedDiagnostics(detailedCrashLogEnabled(_crashLogPath));
   FlutterError.onError = (details) {
     FlutterError.presentError(details);
     _logCrash(details.exception, details.stack);

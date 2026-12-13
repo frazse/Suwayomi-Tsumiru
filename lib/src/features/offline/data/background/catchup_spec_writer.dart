@@ -13,14 +13,17 @@ import '../offline_download_providers.dart';
 import '../offline_repository.dart';
 import '../offline_settings_providers.dart';
 import '../offline_storage_identity.dart';
-import '../offline_types.dart';
 import 'background_schedule.dart';
 import 'catchup_work_spec.dart';
 
 typedef CatchupRead = T Function<T>(ProviderListenable<T> provider);
 
 /// Snapshots drift and settings for workers, which must never open drift.
-Future<bool> writeCatchupWorkSpec(CatchupRead read) =>
+/// [onWrite] learns whether the stored spec changed.
+Future<bool> writeCatchupWorkSpec(
+  CatchupRead read, {
+  void Function(bool changed)? onWrite,
+}) =>
     withBackgroundScheduleLock(
       () async {
         if (!read(offlineEnabledProvider) ||
@@ -44,8 +47,14 @@ Future<bool> writeCatchupWorkSpec(CatchupRead read) =>
         final nets = read(safetyNetConfigProvider);
         final specs = <CatchupMangaSpec>[];
         var usedBytes = 0;
+        // One query for the chapters the spec describes: loading every
+        // chapter of every manga took seconds, under the download lock.
+        final tracked = <int, List<OfflineChapter>>{};
+        for (final c in await db.chaptersWithWorkerState()) {
+          (tracked[c.mangaId] ??= []).add(c);
+        }
         for (final m in await db.libraryManga()) {
-          final all = await db.chaptersForManga(m.id);
+          final all = tracked[m.id] ?? const <OfflineChapter>[];
           for (final c in all) {
             if (c.deviceState == OfflineDeviceState.downloaded) {
               usedBytes += c.bytes;
@@ -84,7 +93,7 @@ Future<bool> writeCatchupWorkSpec(CatchupRead read) =>
         }
 
         final store = CatchupStateStore(read(sharedPreferencesProvider));
-        await store.writeSpec(
+        final changed = await store.writeSpec(
           CatchupWorkSpec(
             serverId: serverId,
             nonAccountScoped: isNonAccountStoragePath(
@@ -112,6 +121,7 @@ Future<bool> writeCatchupWorkSpec(CatchupRead read) =>
             ],
           ),
         );
+        onWrite?.call(changed);
         return true;
       },
       baseDir: read(offlineEnabledProvider)

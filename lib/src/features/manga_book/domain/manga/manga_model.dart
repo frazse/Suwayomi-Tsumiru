@@ -10,6 +10,7 @@ import 'package:freezed_annotation/freezed_annotation.dart';
 
 import '../../../../constants/enum.dart';
 import '../../../../features/library/domain/library_search_query.dart';
+import '../../../../utils/extensions/custom_extensions.dart';
 import '../../../../utils/webui_meta/webui_meta_codec.dart';
 import 'graphql/__generated__/fragment.graphql.dart';
 
@@ -121,6 +122,8 @@ abstract class MangaMeta with _$MangaMeta {
       fromJson: MangaMeta.fromJsonToBool,
     )
     bool? offsetDoublePages,
+    @JsonKey(name: "webUI_pageGap", fromJson: MangaMeta.fromJsonToPageGap)
+    int? pageGap,
     @JsonKey(name: "flutter_scanlator") String? scanlator,
     @JsonKey(name: "flutter_chapterListMode") ChapterListMode? chapterListMode,
     @JsonKey(name: "flutter_rating", fromJson: MangaMeta.fromJsonToInt)
@@ -150,6 +153,9 @@ abstract class MangaMeta with _$MangaMeta {
   static int? fromJsonToInt(dynamic val) =>
       val is String ? int.tryParse(val) : null;
 
+  static int? fromJsonToPageGap(dynamic val) =>
+      val is String ? decodeWebUiIntOrNull(val) : null;
+
   /// User tags are JSON arrays in string-valued meta; invalid values decode to null.
   static List<String>? fromJsonToStringList(dynamic val) {
     if (val is! String || val.isEmpty) return null;
@@ -176,6 +182,46 @@ extension MangaMetaPreferences on MangaMeta {
     }
     return [legacy];
   }
+}
+
+/// Group key for chapters with no scanlator; displayed via l10n as "Unknown".
+const String kUnknownScanlatorGroup = '';
+
+String scanlatorGroupName(String? scanlator) =>
+    scanlator.isNotBlank ? scanlator! : kUnknownScanlatorGroup;
+
+bool isHiddenByScanlatorFilter({
+  required Iterable<({String key, String value})> meta,
+  required String? scanlator,
+}) {
+  List<String> preferred;
+  try {
+    preferred = MangaMeta.fromJson({
+      for (final m in meta)
+        if (m.key == MangaMetaKeys.preferredScanlators.key ||
+            m.key == MangaMetaKeys.scanlator.key)
+          m.key: m.value,
+    }).effectivePreferredScanlators;
+  } catch (_) {
+    return false;
+  }
+  if (preferred.isEmpty) return false;
+  return !preferred.contains(scanlatorGroupName(scanlator));
+}
+
+bool isVisibleInUpdates({
+  required String fetchedAt,
+  required String inLibraryAt,
+  required Iterable<({String key, String value})> meta,
+  required String? scanlator,
+}) =>
+    (int.tryParse(fetchedAt) ?? 0) > (int.tryParse(inLibraryAt) ?? 0) &&
+    !isHiddenByScanlatorFilter(meta: meta, scanlator: scanlator);
+
+/// Series with no categories belong to the default category.
+Set<int> mangaCategoryIds(MangaDto manga, int defaultCategoryId) {
+  final ids = {for (final c in manga.categories.nodes) c.id};
+  return ids.isEmpty ? {defaultCategoryId} : ids;
 }
 
 extension MangaBaseExtensions on MangaBaseDto {
@@ -212,6 +258,7 @@ enum MangaMetaKeys {
   readerOrientation("flutter_readerOrientation"),
   readerTapInvert("flutter_readerTapInvert"),
   offsetDoublePages("webUI_shouldOffsetDoubleSpreads"),
+  pageGap("webUI_pageGap"),
   scanlator("flutter_scanlator"),
   chapterListMode("flutter_chapterListMode"),
   rating("flutter_rating"),

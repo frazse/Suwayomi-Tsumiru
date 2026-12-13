@@ -7,13 +7,17 @@
 import 'dart:math' show max;
 
 import 'package:fluentui_system_icons/fluentui_system_icons.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../constants/enum.dart';
 import '../../constants/navigation_bar_data.dart';
 import '../../features/browse_center/presentation/extension/controller/extension_update_badge.dart';
+import '../../features/manga_book/presentation/updates/controller/updates_new_chapter_badge.dart';
 import '../../features/offline/data/offline_nav_status.dart';
+import '../../features/settings/presentation/appearance/widgets/navigation_bar/navigation_bar_settings.dart';
 import '../../features/settings/presentation/incognito/incognito_mode.dart';
 import '../../routes/router_config.dart';
 import '../../utils/desktop/linux_button_layout.dart';
@@ -32,6 +36,11 @@ const double _sidebarExpandedMinWidth = 1000;
 
 bool sidebarCanExpand(BuildContext context) =>
     MediaQuery.sizeOf(context).width >= _sidebarExpandedMinWidth;
+
+Duration sidebarWidthDuration(BuildContext context) =>
+    context.reduceMotion || kIsWeb
+        ? Duration.zero
+        : const Duration(milliseconds: 200);
 
 /// Below the expansion threshold, collapse without changing the saved preference.
 bool sidebarIsExpanded(BuildContext context, bool preference) =>
@@ -76,6 +85,7 @@ class DesktopSidebar extends ConsumerWidget {
     final downloadsPaused = ref.watch(downloadsPausedBadgeProvider);
     final extensionUpdates =
         ref.watch(extensionUpdateBadgeCountProvider).value ?? 0;
+    final newChapters = ref.watch(updatesNewChapterBadgeProvider);
     final showFoot = context.windowSizeClass >= WindowSizeClass.expanded;
     final navList = showFoot
         ? NavigationBarData.desktopNavList
@@ -88,6 +98,9 @@ class DesktopSidebar extends ConsumerWidget {
     void collapse() => ref.read(sidebarExpandedProvider.notifier).update(false);
 
     final cs = context.colorScheme;
+    final side = ref.watch(navigationSideProvider) ?? NavigationSide.system;
+    final railOnRight = isNavigationOnRight(context, side);
+    final divider = BorderSide(color: cs.outlineVariant);
     final navFill = BrandColors.of(context).navSelectedFill;
     final selectedBg = navFill ?? cs.primary.withValues(alpha: 0.22);
     final hoverBg = cs.onSurface.withValues(alpha: 0.05);
@@ -196,6 +209,7 @@ class DesktopSidebar extends ConsumerWidget {
             data,
             downloadsPaused,
             extensionUpdates,
+            newChapters,
           ),
         ),
         onTap: () => onDestinationSelected(index),
@@ -253,9 +267,7 @@ class DesktopSidebar extends ConsumerWidget {
         return LayoutBuilder(
           builder: (context, constraints) => TweenAnimationBuilder<double>(
             tween: Tween<double>(begin: sidebarWidth, end: sidebarWidth),
-            duration: context.reduceMotion
-                ? Duration.zero
-                : const Duration(milliseconds: 200),
+            duration: sidebarWidthDuration(context),
             builder: (context, width, _) {
               final showExpanded = width > (expandedWidth + collapsedWidth) / 2;
               final maxHeight = constraints.hasBoundedHeight
@@ -266,6 +278,7 @@ class DesktopSidebar extends ConsumerWidget {
                   if (showExpanded)
                     DesktopBrandRow(
                       onCollapse: collapse,
+                      onRight: railOnRight,
                       height: _rowHeight,
                       padding: const EdgeInsets.symmetric(horizontal: 12),
                     )
@@ -274,7 +287,10 @@ class DesktopSidebar extends ConsumerWidget {
                       height: _rowHeight,
                       child: Center(
                         child: sidebarCanExpand(context)
-                            ? DesktopBrandExpandButton(onExpand: expand)
+                            ? DesktopBrandExpandButton(
+                                onExpand: expand,
+                                onRight: railOnRight,
+                              )
                             : const SizedBox.shrink(),
                       ),
                     ),
@@ -293,7 +309,9 @@ class DesktopSidebar extends ConsumerWidget {
                 height: maxHeight,
                 child: Container(
                   decoration: BoxDecoration(
-                    border: Border(right: BorderSide(color: cs.outlineVariant)),
+                    border: railOnRight
+                        ? Border(left: divider)
+                        : Border(right: divider),
                   ),
                   padding: const EdgeInsets.all(8),
                   child: maxHeight == null

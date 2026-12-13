@@ -19,13 +19,16 @@ import '../../../../routes/router_config.dart';
 import '../../../../utils/extensions/custom_extensions.dart';
 import '../../../../utils/launch_url_in_web.dart';
 import '../../../../utils/misc/toast/toast.dart';
+import '../../../../widgets/compact_switch.dart';
 import '../../../../widgets/desktop/desktop_top_bar.dart';
 import '../../../../widgets/shell/detail_navigation_shell_screen.dart';
 import '../../../../widgets/tsumiru_logo.dart';
-import '../../../../widgets/web_selection_area.dart';
 import '../../../settings/presentation/settings/settings_pane_scope.dart';
+import '../../../settings/search/settings_search_registry.dart';
 import '../../../settings/widgets/settings_group_card/settings_group_card.dart';
 import '../../data/about_repository.dart';
+import '../../data/app_update.dart';
+import '../../data/hosted_web_update.dart';
 import '../../domain/about/about_dto.dart';
 import '../../domain/server_update/server_update.dart';
 import 'controllers/about_controller.dart';
@@ -93,7 +96,7 @@ class AboutScreen extends HookConsumerWidget {
   Future<void> checkForUpdate({
     required String? title,
     required BuildContext context,
-    required Future<AsyncValue<Version?>> Function() updateCallback,
+    required Future<AsyncValue<AppUpdateInfo?>> Function() updateCallback,
     required Toast? toast,
   }) async {
     toast?.show(context.l10n.searchingForUpdates);
@@ -101,13 +104,14 @@ class AboutScreen extends HookConsumerWidget {
     if (!context.mounted) return;
     toast?.close();
     result.whenOrNull(
-      data: (version) {
-        if (version != null) {
+      data: (update) {
+        if (update != null) {
           appUpdateDialog(
             title: title ?? kAppName,
-            newRelease: "v${version.canonicalizedVersion}",
+            newRelease: "v${update.version.canonicalizedVersion}",
             context: context,
             toast: toast,
+            appUpdate: update,
           );
         } else {
           toast?.show(context.l10n.noUpdatesAvailable);
@@ -130,7 +134,7 @@ class AboutScreen extends HookConsumerWidget {
     // Server version already includes revision as its patch number.
     final serverVer = about?.version;
     final packageInfo = ref.watch(packageInfoProvider);
-    final serverHosted = ref.watch(serverHostedWebProvider);
+    final serverHosted = ref.watch(hostedWebProvider);
 
     useEffect(() {
       if (toast != null) {
@@ -146,7 +150,7 @@ class AboutScreen extends HookConsumerWidget {
       appBar: topBar
           ? null
           : AppBar(leading: detailNavigationBackButton(context), title: title),
-      body: WebSelectionArea(
+      body: SettingsHighlightScope(
         child: RefreshIndicator(
           onRefresh: () => ref.refresh(aboutProvider.future),
           child: Center(
@@ -236,6 +240,20 @@ class AboutScreen extends HookConsumerWidget {
                                       .checkUpdate,
                                   toast: toast,
                                 ),
+                        ),
+                      if (!isGooglePlayBuild && !serverHosted)
+                        SettingsHighlightTarget(
+                          id: 'checkForUpdatesOnLaunch',
+                          child: CompactSwitchListTile(
+                            controlAffinity: ListTileControlAffinity.trailing,
+                            title: Text(context.l10n.checkForUpdatesOnLaunch),
+                            value: ref
+                                .watch(checkForUpdatesOnLaunchProvider)
+                                .ifNull(true),
+                            onChanged: ref
+                                .read(checkForUpdatesOnLaunchProvider.notifier)
+                                .update,
+                          ),
                         ),
                       ListTile(
                         title: Text(context.l10n.privacyPolicy),

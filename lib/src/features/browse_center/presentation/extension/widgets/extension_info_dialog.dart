@@ -37,7 +37,8 @@ Future<void> openExtensionInfo(
   return showDialog<void>(
     context: context,
     builder: (context) => Dialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      shape: Theme.of(context).dialogTheme.shape ??
+          RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       clipBehavior: Clip.antiAlias,
       child: ConstrainedBox(
         constraints: BoxConstraints(
@@ -468,13 +469,12 @@ class _SourceRow extends ConsumerWidget {
                 ),
                 child: Text(context.l10n.latest),
               ),
-            if (source.isConfigurable)
-              IconButton(
-                tooltip: context.l10n.settings,
-                icon: const Icon(FluentIcons.settings_24_regular),
-                onPressed: () =>
-                    _open(context, SourcePreferenceRoute(sourceId: source.id)),
-              ),
+            IconButton(
+              tooltip: context.l10n.settings,
+              icon: const Icon(FluentIcons.settings_24_regular),
+              onPressed: () =>
+                  _open(context, SourcePreferenceRoute(sourceId: source.id)),
+            ),
           ],
         ),
       ),

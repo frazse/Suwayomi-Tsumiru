@@ -35,7 +35,8 @@ class NotificationEndpoint {
     this.externalUrl,
   });
 
-  /// Identity checks use the address verified by the foreground.
+  /// The identity address verified by the foreground (the external one when
+  /// set), which identity checks use; the network picks the transport.
   final String baseUrl;
   final int? port;
   final bool addPort;
@@ -49,7 +50,7 @@ class NotificationEndpoint {
     @visibleForTesting Future<bool> Function(String url)? isReachable,
   }) async {
     final selected = await pickBackgroundServerBase(
-      active: baseUrl,
+      fallback: baseUrl,
       lanUrl: lanUrl,
       externalUrl: externalUrl,
       source: source,
@@ -104,6 +105,7 @@ typedef NotifChapter = ({
   // Server cover version; null for custom covers, like MangaDto.coverVersion.
   String? coverVersion,
   Set<int> categoryIds,
+  bool hiddenByScanlatorFilter,
 });
 
 typedef NewChaptersPage = ({
@@ -257,6 +259,7 @@ query NotifNewChapters($f: LongString!, $after: Cursor) {
       mangaId
       chapterNumber
       name
+      scanlator
       fetchedAt
       manga {
         title
@@ -305,6 +308,10 @@ query NotifNewChapters($f: LongString!, $after: Cursor) {
     }
     final cover = resolveDisplayCover(thumbnailUrl: serverCover, meta: meta);
     final lastFetched = manga?['thumbnailUrlLastFetched'];
+    final hiddenByScanlatorFilter = isHiddenByScanlatorFilter(
+      meta: meta,
+      scanlator: n['scanlator'] as String?,
+    );
     return (
       id: (n['id'] as num).toInt(),
       mangaId: (n['mangaId'] as num).toInt(),
@@ -318,6 +325,7 @@ query NotifNewChapters($f: LongString!, $after: Cursor) {
         for (final c in cats)
           ((c as Map<String, Object?>)['id'] as num).toInt(),
       },
+      hiddenByScanlatorFilter: hiddenByScanlatorFilter,
     );
   }
 

@@ -22,8 +22,10 @@ import 'features/notifications/controller/notifications_controller.dart';
 import 'features/notifications/data/background/notification_worker.dart';
 import 'features/notifications/data/local_notification_service.dart';
 import 'features/settings/presentation/appearance/widgets/app_theme_selector/app_theme_providers.dart';
+import 'features/settings/presentation/appearance/widgets/eink_mode/eink_mode_settings.dart';
 import 'features/settings/presentation/appearance/widgets/is_true_black/is_true_black_tile.dart';
 import 'features/settings/presentation/general/widgets/force_portrait_tile.dart';
+import 'features/settings/presentation/general/widgets/hide_status_bar_tile.dart';
 import 'features/settings/presentation/incognito/incognito_mode.dart';
 import 'features/settings/widgets/app_theme_mode_tile/app_theme_mode_tile.dart';
 import 'global_providers/global_providers.dart';
@@ -34,6 +36,7 @@ import 'utils/launch_url_in_web.dart';
 import 'utils/misc/toast/toast.dart';
 import 'utils/motion/reduce_motion.dart';
 import 'utils/theme/app_theme_builder.dart';
+import 'widgets/custom_circular_progress_indicator.dart';
 import 'widgets/desktop/desktop_page_frame.dart';
 import 'widgets/desktop/desktop_window_scaffold.dart';
 import 'widgets/side_inset_safe_area.dart';
@@ -110,6 +113,7 @@ class TsumiruApp extends HookConsumerWidget {
     final customSeed = ref.watch(customThemeColorProvider);
     final isTrueBlack = ref.watch(isTrueBlackProvider).ifNull();
     applyForcePortrait(ref.watch(forcePortraitProvider).ifNull());
+    final einkMode = ref.watch(eInkModeProvider).ifNull();
     return MaterialApp.router(
       shortcuts: <ShortcutActivator, Intent>{
         ...WidgetsApp.defaultShortcuts,
@@ -118,9 +122,10 @@ class TsumiruApp extends HookConsumerWidget {
         const SingleActivator(LogicalKeyboardKey.gameButtonB):
             const DismissIntent(),
       },
+      themeAnimationStyle: einkMode ? AnimationStyle.noAnimation : null,
       builder: (context, child) {
-        final toastWrapped = SideInsetSafeArea(
-          child: FToastBuilder()(context, child),
+        final toastWrapped = AppSystemUiPolicy(
+          child: SideInsetSafeArea(child: FToastBuilder()(context, child)),
         );
         return ScrollbarTheme(
           data: context.windowSizeClass >= WindowSizeClass.medium
@@ -149,7 +154,7 @@ class TsumiruApp extends HookConsumerWidget {
                   ),
                   if (sessionChanging)
                     const Scaffold(
-                      body: Center(child: CircularProgressIndicator()),
+                      body: Center(child: BusyCircularProgressIndicator()),
                     ),
                 ],
               ),
@@ -164,15 +169,19 @@ class TsumiruApp extends HookConsumerWidget {
         brightness: Brightness.light,
         customSeed: Color(customSeed ?? 0xFF7C7BFF),
         amoled: false,
+        eink: einkMode,
       ),
       darkTheme: buildAppTheme(
         theme: appTheme,
         brightness: Brightness.dark,
         customSeed: Color(customSeed ?? 0xFF7C7BFF),
         amoled: isTrueBlack,
+        eink: einkMode,
       ),
-      themeMode: themeMode ?? ThemeMode.system,
-      scrollBehavior: const AppScrollBehavior(),
+      themeMode: einkMode ? ThemeMode.light : (themeMode ?? ThemeMode.system),
+      scrollBehavior: einkMode
+          ? const EinkScrollBehavior()
+          : const AppScrollBehavior(),
       localizationsDelegates: const [
         AppLocalizations.delegate,
         // gen-l10n's list registers flutter/material's delegates, not material_ui's.
@@ -202,10 +211,11 @@ class AccountSessionLoading extends ConsumerWidget {
         brightness: brightness,
         customSeed: Color(ref.watch(customThemeColorProvider) ?? 0xFF7C7BFF),
         amoled: ref.watch(isTrueBlackProvider).ifNull(),
+        eink: ref.watch(eInkModeProvider).ifNull(),
       ),
       child: const Directionality(
         textDirection: TextDirection.ltr,
-        child: Material(child: Center(child: CircularProgressIndicator())),
+        child: Material(child: Center(child: BusyCircularProgressIndicator())),
       ),
     );
   }
@@ -270,6 +280,22 @@ class _IncognitoNotificationBridge extends ConsumerWidget {
   }
 }
 
+/// E-ink panels smear with glow and stretch effects, so this drops both.
+class EinkScrollBehavior extends AppScrollBehavior {
+  const EinkScrollBehavior();
+
+  @override
+  ScrollPhysics getScrollPhysics(BuildContext context) =>
+      const ClampingScrollPhysics();
+
+  @override
+  Widget buildOverscrollIndicator(
+    BuildContext context,
+    Widget child,
+    ScrollableDetails details,
+  ) => child;
+}
+
 /// Adds mouse and trackpad drag scrolling to the default wheel/touch behavior.
 class AppScrollBehavior extends MaterialScrollBehavior {
   const AppScrollBehavior();
@@ -295,13 +321,24 @@ class AppScrollBehavior extends MaterialScrollBehavior {
     if (context.windowSizeClass == WindowSizeClass.compact) {
       return super.buildScrollbar(context, child, details);
     }
+    final reservesGutter = desktopScrollReservesGutter(context);
+    final fullBleed =
+        context.getInheritedWidgetOfExactType<DesktopFullBleedScroll>() != null;
+    final direction = reservesGutter || fullBleed
+        ? desktopPageFrameDirection(context)
+        : null;
     return Scrollbar(
       controller: details.controller,
-      child: desktopScrollReservesGutter(context)
+      scrollbarOrientation: switch (direction) {
+        TextDirection.ltr => ScrollbarOrientation.right,
+        TextDirection.rtl => ScrollbarOrientation.left,
+        null => null,
+      },
+      child: reservesGutter
           ? Padding(
               padding: const EdgeInsetsDirectional.only(
                 end: kDesktopScrollbarGutter,
-              ),
+              ).resolve(direction),
               child: child,
             )
           : child,

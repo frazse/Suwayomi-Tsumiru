@@ -17,11 +17,15 @@ import '../../widgets/settings_group_card/settings_group_card.dart';
 import 'widgets/app_language/app_language_tile.dart';
 import 'widgets/app_theme_selector/app_theme_providers.dart';
 import 'widgets/app_theme_selector/app_theme_selector.dart';
+import 'widgets/eink_mode/eink_mode_settings.dart';
+import 'widgets/eink_mode/eink_mode_tile.dart';
 import 'widgets/gamepad_prompts_tile.dart';
 import 'widgets/grid_cover_width_slider/grid_cover_width_slider.dart';
 import 'widgets/is_true_black/is_true_black_tile.dart';
 import 'widgets/manga_thumbnail_backdrop/manga_thumbnail_backdrop_tile.dart';
+import 'widgets/navigation_bar/navigation_bar_settings.dart';
 import 'widgets/show_recommendations/show_recommendations_tile.dart';
+import 'widgets/show_series_rating/show_series_rating_tile.dart';
 
 class AppearanceScreen extends ConsumerWidget {
   const AppearanceScreen({super.key});
@@ -30,7 +34,10 @@ class AppearanceScreen extends ConsumerWidget {
   Widget build(context, ref) {
     final themeMode = ref.watch(appThemeModeProvider);
     final theme = ref.watch(appThemeKeyProvider);
+    final einkMode = ref.watch(eInkModeProvider).ifNull();
     final showRecommendations = ref.watch(showRecommendationsProvider);
+    final usesDesktopShell = context.usesDesktopShell;
+    final showNavigationSide = canChooseNavigationSide();
     final topBar = showsMergedTopBar(context);
     final title = Text(context.l10n.appearance);
     final scaffold = Scaffold(
@@ -51,19 +58,25 @@ class AppearanceScreen extends ConsumerWidget {
                 SettingsGroupCard(
                   children: [
                     const SettingsHighlightTarget(
-                      id: 'appThemeMode',
-                      child: AppThemeModeTile(),
+                      id: 'einkMode',
+                      child: EinkModeTile(),
                     ),
-                    const SettingsHighlightTarget(
-                      id: 'theme',
-                      child: ThemeSelector(),
-                    ),
-                    if (theme == AppTheme.custom)
+                    if (!einkMode)
+                      const SettingsHighlightTarget(
+                        id: 'appThemeMode',
+                        child: AppThemeModeTile(),
+                      ),
+                    if (!einkMode)
+                      const SettingsHighlightTarget(
+                        id: 'theme',
+                        child: ThemeSelector(),
+                      ),
+                    if (!einkMode && theme == AppTheme.custom)
                       const SettingsHighlightTarget(
                         id: 'customColor',
                         child: CustomColorTile(),
                       ),
-                    if (themeMode != ThemeMode.light)
+                    if (!einkMode && themeMode != ThemeMode.light)
                       const SettingsHighlightTarget(
                         id: 'pureBlack',
                         child: IsTrueBlackTile(),
@@ -90,9 +103,14 @@ class AppearanceScreen extends ConsumerWidget {
                 SettingsGroupHeading(label: context.l10n.seriesPage),
                 SettingsGroupCard(
                   children: [
+                    if (!einkMode)
+                      const SettingsHighlightTarget(
+                        id: 'mangaThumbnailBackdrop',
+                        child: MangaThumbnailBackdropTile(),
+                      ),
                     const SettingsHighlightTarget(
-                      id: 'mangaThumbnailBackdrop',
-                      child: MangaThumbnailBackdropTile(),
+                      id: 'showSeriesRating',
+                      child: ShowSeriesRatingTile(),
                     ),
                     const SettingsHighlightTarget(
                       id: 'showRecommendations',
@@ -105,6 +123,36 @@ class AppearanceScreen extends ConsumerWidget {
                       ),
                   ],
                 ),
+                if (!usesDesktopShell || showNavigationSide) ...[
+                  SettingsGroupHeading(label: context.l10n.navigationBar),
+                  SettingsGroupCard(
+                    children: [
+                      if (!usesDesktopShell) ...[
+                        const SettingsHighlightTarget(
+                          id: 'showNavUpdates',
+                          child: ShowNavUpdatesTile(),
+                        ),
+                        const SettingsHighlightTarget(
+                          id: 'showNavHistory',
+                          child: ShowNavHistoryTile(),
+                        ),
+                        const SettingsHighlightTarget(
+                          id: 'showNavDownloads',
+                          child: ShowNavDownloadsTile(),
+                        ),
+                        const SettingsHighlightTarget(
+                          id: 'alwaysShowNavLabels',
+                          child: AlwaysShowNavLabelsTile(),
+                        ),
+                      ],
+                      if (showNavigationSide)
+                        const SettingsHighlightTarget(
+                          id: 'navigationSide',
+                          child: NavigationSideTile(),
+                        ),
+                    ],
+                  ),
+                ],
               ],
             ),
           ),

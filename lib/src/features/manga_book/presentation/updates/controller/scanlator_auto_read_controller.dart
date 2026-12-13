@@ -22,6 +22,7 @@ import '../../../domain/chapter/chapter_model.dart';
 import '../../../domain/chapter_batch/chapter_batch_model.dart';
 import '../../../domain/manga/manga_model.dart';
 import '../../../domain/updates/auto_read_log_entry.dart';
+import '../../../domain/updates/updates_filter.dart';
 import '../../manga_details/controller/manga_details_controller.dart';
 import '../../manga_details/controller/scanlator_dedup.dart';
 import 'catch_up_controller.dart';
@@ -170,8 +171,7 @@ class ScanlatorAutoReadNotifier extends Notifier<ScanlatorAutoReadState> {
               .value
               ?.firstWhereOrNull((m) => m.id == mangaId) ??
           ref.read(mangaWithIdProvider(mangaId: mangaId)).value;
-      final effectiveTitle =
-          (mangaTitle != null && mangaTitle.isNotEmpty)
+      final effectiveTitle = (mangaTitle != null && mangaTitle.isNotEmpty)
           ? mangaTitle
           : (resolvedManga?.title ?? 'Manga #$mangaId');
       final effectiveThumb =
@@ -245,6 +245,10 @@ class ScanlatorAutoReadNotifier extends Notifier<ScanlatorAutoReadState> {
             unread: true,
             started: null,
             bookmarked: null,
+            categoriesInclude: kNoUpdatesFilter.categoriesInclude,
+            categoriesExclude: kNoUpdatesFilter.categoriesExclude,
+            mangaIdsInclude: null,
+            mangaIdsExclude: null,
           ),
         );
         if (page == null) break;
@@ -349,7 +353,11 @@ class ScanlatorAutoReadNotifier extends Notifier<ScanlatorAutoReadState> {
     } catch (e) {
       logger.w('Auto-read library scan failed: $e');
     } finally {
-      state = state.copyWith(isScanning: false, scannedCount: 0, totalToScan: 0);
+      state = state.copyWith(
+        isScanning: false,
+        scannedCount: 0,
+        totalToScan: 0,
+      );
     }
     return totalMarked;
   }

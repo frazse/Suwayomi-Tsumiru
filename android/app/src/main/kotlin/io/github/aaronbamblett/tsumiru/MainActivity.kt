@@ -22,6 +22,8 @@ import android.view.WindowManager
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import io.flutter.embedding.android.FlutterView
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import org.aomedia.avif.android.AvifDecoder
@@ -134,6 +136,36 @@ class MainActivity: FlutterAndroidVolumeKeydownActivity() {
         dispatchSyntheticGamepadKey(keyEvent)
     }
 
+    private var statusBarRequestId = 0
+    private var pendingStatusBarHidden: Boolean? = null
+
+    private fun applyStatusBarHidden(hidden: Boolean, requestId: Int) {
+        fun apply() {
+            val controller = WindowCompat.getInsetsController(window, window.decorView)
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                // Flutter's edge-to-edge mode is a no-op before Android 10.
+                WindowCompat.setDecorFitsSystemWindows(window, false)
+                controller.show(WindowInsetsCompat.Type.navigationBars())
+            }
+            if (hidden) {
+                controller.systemBarsBehavior =
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller.hide(WindowInsetsCompat.Type.statusBars())
+            } else {
+                controller.show(WindowInsetsCompat.Type.statusBars())
+            }
+        }
+        apply()
+        // Re-apply after the pending layout pass so API 30+ ViewRootImpl
+        // legacy flag reconciliation from SystemUiMode.edgeToEdge cannot
+        // undo an explicit status-bar hide.
+        window.decorView.post {
+            if (requestId == statusBarRequestId && !isDestroyed && !isFinishing) {
+                apply()
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -160,6 +192,9 @@ class MainActivity: FlutterAndroidVolumeKeydownActivity() {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
             ensureFlutterViewFocus()
+            val pending = pendingStatusBarHidden ?: return
+            pendingStatusBarHidden = null
+            applyStatusBarHidden(pending, statusBarRequestId)
         }
     }
 
@@ -230,6 +265,7 @@ class MainActivity: FlutterAndroidVolumeKeydownActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        AppUpdateChannel.register(this, flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "tsumiru/image_transcoder")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -381,6 +417,49 @@ class MainActivity: FlutterAndroidVolumeKeydownActivity() {
                             }
                         }
                         result.success(null)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "tsumiru/system_ui")
+            .setMethodCallHandler { call, result ->
+                if (call.method != "setStatusBarHidden") {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+
+                val hidden = call.argument<Any>("hidden") as? Boolean
+                if (hidden == null) {
+                    result.error("INVALID_ARGS", "Hidden must be a Boolean", null)
+                    return@setMethodCallHandler
+                }
+
+                runOnUiThread {
+                    val requestId = ++statusBarRequestId
+                    pendingStatusBarHidden = if (hasWindowFocus()) null else hidden
+                    applyStatusBarHidden(hidden, requestId)
+                    result.success(null)
+                }
+            }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "tsumiru/eink")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "deviceInfo" -> result.success(mapOf(
+                        "brand" to Build.BRAND,
+                        "manufacturer" to Build.MANUFACTURER,
+                        "model" to Build.MODEL,
+                        "device" to Build.DEVICE,
+                        "product" to Build.PRODUCT,
+                        "hardware" to Build.HARDWARE,
+                        "eink" to isKnownEinkDevice().toString(),
+                        "refresh" to if (EinkRefresh.isAvailable(this)) {
+                            einkRefreshSpec().kind.wireName
+                        } else {
+                            EinkRefreshKind.NONE.wireName
+                        }
+                    ))
+                    "fullRefresh" -> EinkRefresh.fullRefresh(this) { ok ->
+                        result.success(ok)
                     }
                     else -> result.notImplemented()
                 }

@@ -5,12 +5,14 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 import 'package:fluentui_system_icons/fluentui_system_icons.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:gap/gap.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../../utils/extensions/custom_extensions.dart';
+import '../../../../../widgets/custom_circular_progress_indicator.dart';
 import '../data/koreader_sync_repository.dart';
 import '../domain/koreader_sync_domain.dart';
 
@@ -57,6 +59,7 @@ class KoreaderSyncDialog extends HookConsumerWidget {
         );
         if (!context.mounted) return;
         if (result.isLoggedIn) {
+          TextInput.finishAutofillContext();
           await close();
         } else {
           fail(
@@ -119,7 +122,7 @@ class KoreaderSyncDialog extends HookConsumerWidget {
                 ? const SizedBox(
                     width: 16,
                     height: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2),
+                    child: BusyCircularProgressIndicator(strokeWidth: 2),
                   )
                 : Text(l10n.koreaderSyncDisconnect),
           ),
@@ -138,6 +141,7 @@ class KoreaderSyncDialog extends HookConsumerWidget {
             TextFormField(
               controller: serverAddress,
               textInputAction: TextInputAction.next,
+              autofillHints: null,
               onChanged: (_) => failure.value = null,
               decoration: InputDecoration(
                 labelText: l10n.serverAddress,
@@ -146,42 +150,56 @@ class KoreaderSyncDialog extends HookConsumerWidget {
               ),
             ),
             const Gap(4),
-            TextFormField(
-              controller: username,
-              validator: (v) => v.isBlank ? l10n.errorUserName : null,
-              textInputAction: TextInputAction.next,
-              onChanged: (_) => failure.value = null,
-              decoration: InputDecoration(
-                labelText: l10n.koreaderSyncUsername,
-                hintText: l10n.koreaderSyncUsername,
-                border: const OutlineInputBorder(),
-              ),
-            ),
-            const Gap(4),
-            TextFormField(
-              controller: password,
-              validator: (v) => v.isBlank ? l10n.errorPassword : null,
-              obscureText: obscure.value,
-              textInputAction: TextInputAction.done,
-              onChanged: (_) => failure.value = null,
-              onFieldSubmitted: (_) {
-                if (!busy.value) connect();
-              },
-              decoration: InputDecoration(
-                labelText: l10n.password,
-                hintText: l10n.password,
-                border: const OutlineInputBorder(),
-                suffixIcon: IconButton(
-                  icon: Icon(
-                    obscure.value
-                        ? FluentIcons.eye_24_regular
-                        : FluentIcons.eye_off_24_regular,
+            AutofillGroup(
+              onDisposeAction: AutofillContextAction.cancel,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextFormField(
+                    controller: username,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    autofillHints: const [AutofillHints.username],
+                    validator: (v) => v.isBlank ? l10n.errorUserName : null,
+                    textInputAction: TextInputAction.next,
+                    onChanged: (_) => failure.value = null,
+                    decoration: InputDecoration(
+                      labelText: l10n.koreaderSyncUsername,
+                      hintText: l10n.koreaderSyncUsername,
+                      border: const OutlineInputBorder(),
+                    ),
                   ),
-                  tooltip: obscure.value
-                      ? l10n.koreaderSyncShowPassword
-                      : l10n.koreaderSyncHidePassword,
-                  onPressed: () => obscure.value = !obscure.value,
-                ),
+                  const Gap(4),
+                  TextFormField(
+                    controller: password,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    autofillHints: const [AutofillHints.password],
+                    validator: (v) => v.isBlank ? l10n.errorPassword : null,
+                    obscureText: obscure.value,
+                    textInputAction: TextInputAction.done,
+                    onChanged: (_) => failure.value = null,
+                    onFieldSubmitted: (_) {
+                      if (!busy.value) connect();
+                    },
+                    decoration: InputDecoration(
+                      labelText: l10n.password,
+                      hintText: l10n.password,
+                      border: const OutlineInputBorder(),
+                      suffixIcon: IconButton(
+                        icon: Icon(
+                          obscure.value
+                              ? FluentIcons.eye_24_regular
+                              : FluentIcons.eye_off_24_regular,
+                        ),
+                        tooltip: obscure.value
+                            ? l10n.koreaderSyncShowPassword
+                            : l10n.koreaderSyncHidePassword,
+                        onPressed: () => obscure.value = !obscure.value,
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
             if (error != null) ...[
@@ -208,7 +226,7 @@ class KoreaderSyncDialog extends HookConsumerWidget {
               ? const SizedBox(
                   width: 16,
                   height: 16,
-                  child: CircularProgressIndicator(strokeWidth: 2),
+                  child: BusyCircularProgressIndicator(strokeWidth: 2),
                 )
               : Text(l10n.koreaderSyncConnect),
         ),

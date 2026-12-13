@@ -13,7 +13,6 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../../constants/app_sizes.dart';
-import '../../../../../constants/db_keys.dart';
 import '../../../../../routes/router_config.dart';
 import '../../../../../utils/extensions/custom_extensions.dart';
 import '../../../../../widgets/count_pill.dart';
@@ -269,7 +268,8 @@ class _CatchUpTabState extends ConsumerState<CatchUpTab>
         if (!mounted) return;
         DualScreenService.instance.reportFocusedManga(reported);
       });
-    } else if (previousFocusedId != null && nextIds.contains(previousFocusedId)) {
+    } else if (previousFocusedId != null &&
+        nextIds.contains(previousFocusedId)) {
       _focusedCatchUpMangaId = previousFocusedId;
       // If the focused item moved between sections or re-sorted to a new slot
       // (potentially off-screen), or lost primary focus, re-attach & scroll.
@@ -477,8 +477,7 @@ class _CatchUpTabState extends ConsumerState<CatchUpTab>
     final excludedIds = ref.watch(catchUpExcludedCategoriesProvider);
     final categories = ref.watch(nonZeroCategoryListProvider).value ?? const [];
     final gridWidth =
-        ref.watch(gridMinWidthProvider) ??
-        DBKeys.gridMangaCoverMinWidth.initial as double;
+        ref.watch(gridMinWidthProvider) ?? kCompactGridCoverMinWidth;
     final isLandscape =
         MediaQuery.orientationOf(context) == Orientation.landscape;
     final fixedColumns =
@@ -521,10 +520,7 @@ class _CatchUpTabState extends ConsumerState<CatchUpTab>
       loading: () => const CenterTsumiruShimmerIndicator(),
       error: (err, _) => Emoticons(
         title: err.toString(),
-        button: TextButton(
-          onPressed: refresh,
-          child: Text(context.l10n.retry),
-        ),
+        button: TextButton(onPressed: refresh, child: Text(context.l10n.retry)),
       ),
       data: (data) {
         if (data.isEmpty) {
@@ -668,106 +664,111 @@ class _CatchUpTabState extends ConsumerState<CatchUpTab>
             return RefreshIndicator(
               onRefresh: refresh,
               child: CustomScrollView(
-            key: const PageStorageKey('catch-up-scroll'),
-            controller: _scrollController,
-            physics: const AlwaysScrollableScrollPhysics(),
-            slivers: [
-              SliverToBoxAdapter(
-                child: _CatchUpSortBar(
-                  sortMode: sortMode,
-                  isCountingNew: data.isCountingNew,
-                  totalCategories: totalCats,
-                  includedCategories: includedCount,
-                  hasExcludedCategories: excludedCount > 0,
-                  onSelected: (mode) =>
-                      ref.read(catchUpSortModeProvider.notifier).update(mode),
-                  onCategoriesTap: openCategoriesPicker,
-                ),
+                key: const PageStorageKey('catch-up-scroll'),
+                controller: _scrollController,
+                physics: const AlwaysScrollableScrollPhysics(),
+                slivers: [
+                  SliverToBoxAdapter(
+                    child: _CatchUpSortBar(
+                      sortMode: sortMode,
+                      isCountingNew: data.isCountingNew,
+                      totalCategories: totalCats,
+                      includedCategories: includedCount,
+                      hasExcludedCategories: excludedCount > 0,
+                      onSelected: (mode) => ref
+                          .read(catchUpSortModeProvider.notifier)
+                          .update(mode),
+                      onCategoriesTap: openCategoriesPicker,
+                    ),
+                  ),
+                  if (data.caughtUpNewReleases.isNotEmpty) ...[
+                    SliverToBoxAdapter(
+                      child: _SectionHeader(
+                        title:
+                            data.caughtUpNewReleases.any(
+                              (e) => e.isRecentInProgress,
+                            )
+                            ? 'In progress & New releases'
+                            : 'Caught up · New releases',
+                        subtitle:
+                            data.caughtUpNewReleases.any(
+                              (e) => e.isRecentInProgress,
+                            )
+                            ? 'Started chapters & new drops'
+                            : 'All chapters read before new drops',
+                        count: data.caughtUpNewReleases.length,
+                      ),
+                    ),
+                    SliverPadding(
+                      padding: context.usesDesktopShell
+                          ? EdgeInsets.zero
+                          : const EdgeInsets.symmetric(horizontal: 8),
+                      sliver: DesktopSliverBleed.coverGrid(
+                        sliver: SliverGrid(
+                          gridDelegate: gridDelegate,
+                          delegate: SliverChildBuilderDelegate(
+                            (context, index) => buildEntryTile(
+                              context,
+                              data.caughtUpNewReleases[index],
+                              isCaughtUpSection: true,
+                            ),
+                            childCount: data.caughtUpNewReleases.length,
+                            findChildIndexCallback: (key) {
+                              if (key is ValueKey<String> &&
+                                  key.value.startsWith('caught-')) {
+                                final id = int.tryParse(
+                                  key.value.substring('caught-'.length),
+                                );
+                                if (id != null) return caughtUpIndexById[id];
+                              }
+                              return null;
+                            },
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                  if (data.continueReading.isNotEmpty) ...[
+                    SliverToBoxAdapter(
+                      child: _SectionHeader(
+                        title: 'Continue reading',
+                        subtitle: 'Fewest unread first',
+                        count: data.continueReading.length,
+                      ),
+                    ),
+                    SliverPadding(
+                      padding: context.usesDesktopShell
+                          ? EdgeInsets.zero
+                          : const EdgeInsets.symmetric(horizontal: 8),
+                      sliver: DesktopSliverBleed.coverGrid(
+                        sliver: SliverGrid(
+                          gridDelegate: gridDelegate,
+                          delegate: SliverChildBuilderDelegate(
+                            (context, index) => buildEntryTile(
+                              context,
+                              data.continueReading[index],
+                              isCaughtUpSection: false,
+                            ),
+                            childCount: data.continueReading.length,
+                            findChildIndexCallback: (key) {
+                              if (key is ValueKey<String> &&
+                                  key.value.startsWith('cont-')) {
+                                final id = int.tryParse(
+                                  key.value.substring('cont-'.length),
+                                );
+                                if (id != null) return continueIndexById[id];
+                              }
+                              return null;
+                            },
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                  const SliverToBoxAdapter(child: SizedBox(height: 16)),
+                ],
               ),
-              if (data.caughtUpNewReleases.isNotEmpty) ...[
-                SliverToBoxAdapter(
-                  child: _SectionHeader(
-                    title:
-                        data.caughtUpNewReleases.any((e) => e.isRecentInProgress)
-                        ? 'In progress & New releases'
-                        : 'Caught up · New releases',
-                    subtitle:
-                        data.caughtUpNewReleases.any((e) => e.isRecentInProgress)
-                        ? 'Started chapters & new drops'
-                        : 'All chapters read before new drops',
-                    count: data.caughtUpNewReleases.length,
-                  ),
-                ),
-                SliverPadding(
-                  padding: context.usesDesktopShell
-                      ? EdgeInsets.zero
-                      : const EdgeInsets.symmetric(horizontal: 8),
-                  sliver: DesktopSliverBleed.coverGrid(
-                    sliver: SliverGrid(
-                      gridDelegate: gridDelegate,
-                      delegate: SliverChildBuilderDelegate(
-                        (context, index) => buildEntryTile(
-                          context,
-                          data.caughtUpNewReleases[index],
-                          isCaughtUpSection: true,
-                        ),
-                        childCount: data.caughtUpNewReleases.length,
-                        findChildIndexCallback: (key) {
-                          if (key is ValueKey<String> &&
-                              key.value.startsWith('caught-')) {
-                            final id = int.tryParse(
-                              key.value.substring('caught-'.length),
-                            );
-                            if (id != null) return caughtUpIndexById[id];
-                          }
-                          return null;
-                        },
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-              if (data.continueReading.isNotEmpty) ...[
-                SliverToBoxAdapter(
-                  child: _SectionHeader(
-                    title: 'Continue reading',
-                    subtitle: 'Fewest unread first',
-                    count: data.continueReading.length,
-                  ),
-                ),
-                SliverPadding(
-                  padding: context.usesDesktopShell
-                      ? EdgeInsets.zero
-                      : const EdgeInsets.symmetric(horizontal: 8),
-                  sliver: DesktopSliverBleed.coverGrid(
-                    sliver: SliverGrid(
-                      gridDelegate: gridDelegate,
-                      delegate: SliverChildBuilderDelegate(
-                        (context, index) => buildEntryTile(
-                          context,
-                          data.continueReading[index],
-                          isCaughtUpSection: false,
-                        ),
-                        childCount: data.continueReading.length,
-                        findChildIndexCallback: (key) {
-                          if (key is ValueKey<String> &&
-                              key.value.startsWith('cont-')) {
-                            final id = int.tryParse(
-                              key.value.substring('cont-'.length),
-                            );
-                            if (id != null) return continueIndexById[id];
-                          }
-                          return null;
-                        },
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-              const SliverToBoxAdapter(child: SizedBox(height: 16)),
-            ],
-          ),
-        );
+            );
           },
         );
       },

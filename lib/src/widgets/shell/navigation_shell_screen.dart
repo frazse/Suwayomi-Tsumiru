@@ -15,14 +15,18 @@ import 'package:pub_semver/pub_semver.dart';
 
 import '../../constants/app_constants.dart';
 import '../../constants/app_distribution.dart';
+import '../../constants/db_keys.dart';
 import '../../constants/enum.dart';
 import '../../features/about/data/about_repository.dart';
+import '../../features/about/data/app_update.dart';
+import '../../features/about/data/hosted_web_update.dart';
 import '../../features/about/data/web_update_browser.dart';
 import '../../features/about/presentation/about/controllers/about_controller.dart';
 import '../../features/about/presentation/about/widget/app_update_dialog.dart';
 import '../../features/about/presentation/about/widget/update_alert_checker.dart';
 import '../../features/account/data/account_providers.dart';
 import '../../features/auth/data/auth_credentials_store.dart';
+import '../../features/auth/data/auth_state.dart';
 import '../../features/auth/data/custom_headers_store.dart';
 import '../../features/auth/presentation/basic_auth_deprecation.dart';
 import '../../features/history/domain/history_item.dart';
@@ -32,6 +36,7 @@ import '../../features/hotkeys/presentation/gamepad_navigation.dart';
 import '../../features/library/data/default_category.dart';
 import '../../features/library/domain/category/category_model.dart';
 import '../../features/library/presentation/category/controller/edit_category_controller.dart';
+import '../../features/library/presentation/library/controller/library_controller.dart';
 import '../../features/library/presentation/library/controller/library_manga_list.dart';
 import '../../features/manga_book/data/downloads/downloads_repository.dart';
 import '../../features/manga_book/data/manga_book/manga_book_repository.dart';
@@ -44,11 +49,16 @@ import '../../features/manga_book/presentation/downloads/controller/downloads_co
 import '../../features/manga_book/presentation/reader/guided/dual_screen_controller.dart';
 import '../../features/manga_book/presentation/updates/controller/catch_up_controller.dart';
 import '../../features/manga_book/presentation/updates/controller/scanlator_auto_read_controller.dart';
+import '../../features/manga_book/presentation/updates/controller/updates_new_chapter_badge.dart';
 import '../../features/manga_book/widgets/update_status_fab.dart';
 import '../../features/offline/data/account_storage_recovery_state.dart';
 import '../../features/offline/data/offline_dto_mappers.dart';
 import '../../features/offline/data/offline_repository.dart';
+import '../../features/offline/data/server_reachability.dart';
 import '../../features/offline/presentation/account_storage_recovery_banner.dart';
+import '../../features/settings/presentation/appearance/widgets/eink_mode/eink_mode_settings.dart';
+import '../../features/settings/presentation/appearance/widgets/navigation_bar/navigation_bar_settings.dart';
+import '../../features/settings/presentation/general/widgets/start_screen_tile.dart';
 import '../../features/settings/presentation/reader/widgets/reader_paged_prefs/reader_paged_prefs.dart';
 import '../../features/settings/presentation/server/widget/client/server_port_tile/server_port_tile.dart';
 import '../../features/settings/presentation/server/widget/client/server_url_tile/server_url_tile.dart';
@@ -61,7 +71,9 @@ import '../../utils/misc/toast/toast.dart';
 import '../cover_cache/cover_cache.dart';
 import '../desktop/desktop_page_frame.dart';
 import '../desktop/desktop_top_bar.dart';
+import '../popup_widgets/confirm_action.dart';
 import '../server_image.dart';
+import '../side_inset_safe_area.dart';
 import 'big_screen_navigation_bar.dart';
 import 'incognito_banner.dart';
 import 'small_screen_navigation_bar.dart';
@@ -76,15 +88,16 @@ class NavigationShellScreen extends HookConsumerWidget {
     required String? title,
     required BuildContext context,
     required WidgetRef ref,
-    required Future<AsyncValue<Version?>> Function() updateCallback,
+    required Future<AsyncValue<AppUpdateInfo?>> Function() updateCallback,
     required Toast? toast,
   }) async {
-    final AsyncValue<Version?> versionResult = await updateCallback();
+    final AsyncValue<AppUpdateInfo?> versionResult = await updateCallback();
     toast?.close();
     if (!context.mounted) return;
     versionResult.whenOrNull(
-      data: (version) {
-        if (version == null) return;
+      data: (update) {
+        if (update == null) return;
+        final version = update.version;
         final dismissed = ref.read(dismissedUpdateVersionProvider);
         if (dismissed != null && dismissed.isNotEmpty) {
           Version? skipped;
@@ -100,6 +113,7 @@ class NavigationShellScreen extends HookConsumerWidget {
           newRelease: "v${version.canonicalizedVersion}",
           context: context,
           toast: toast,
+          appUpdate: update,
           onSkipChanged: (skip) => ref
               .read(dismissedUpdateVersionProvider.notifier)
               .update(skip ? version.canonicalizedVersion : ''),
@@ -110,22 +124,50 @@ class NavigationShellScreen extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final serverHosted = ref.watch(serverHostedWebProvider);
-    final canManage = ref.watch(settledAccountAccessProvider)
+    final serverHosted = ref.watch(hostedWebProvider);
+    final canManage = ref
+        .watch(settledAccountAccessProvider)
         .allows(Enum$UserPermission.MANAGE_SETTINGS);
     useEffect(() {
       final checker = UpdateAlertChecker(
-        context, ProviderScope.containerOf(context, listen: false),
+        context,
+        ProviderScope.containerOf(context, listen: false),
       );
       Future.microtask(checker.start);
       return checker.dispose;
     }, [serverHosted, canManage]);
     useEffect(() {
+      Future.microtask(() async {
+        final prefs = ref.read(sharedPreferencesProvider);
+        if (prefs.getBool(DBKeys.einkOffer.name) != true) return;
+        if (ref.read(eInkModeProvider) == true) {
+          await prefs.setBool(DBKeys.einkOffer.name, false);
+          return;
+        }
+        if (!context.mounted) return;
+        final confirmed = await confirmAction(
+          context,
+          title: context.l10n.einkOfferTitle,
+          message: context.l10n.einkOfferMessage,
+          action: context.l10n.einkOfferTurnOn,
+        );
+        if (!context.mounted) return;
+        await prefs.setBool(DBKeys.einkOffer.name, false);
+        if (confirmed) {
+          await ref.read(eInkModeProvider.notifier).turnOn();
+        }
+      });
+      return null;
+    }, const []);
+    final messenger = serverHosted ? ScaffoldMessenger.maybeOf(context) : null;
+    useEffect(() {
       if (!serverHosted) {
         if (isGooglePlayBuild) return null;
+        if (!ref.read(checkForUpdatesOnLaunchProvider).ifNull(true)) {
+          return null;
+        }
         Future.microtask(() async {
-          await ref.read(startupWebRevisionProvider.future);
-          if (!context.mounted || ref.read(serverHostedWebProvider)) return;
+          if (!context.mounted) return;
           await checkForUpdate(
             title: ref.read(packageInfoProvider).appName,
             context: context,
@@ -139,14 +181,13 @@ class NavigationShellScreen extends HookConsumerWidget {
 
       // Widget subscriptions pause when About or Settings covers this shell.
       final container = ProviderScope.containerOf(context, listen: false);
-      final messenger = ScaffoldMessenger.of(context);
       ScaffoldFeatureController<MaterialBanner, MaterialBannerClosedReason>?
       banner;
       bool active = true;
       final reloadSubscription = container.listen(
         webBuildReloadRequiredProvider,
         (previous, required) {
-          if (!required || banner != null) return;
+          if (!required || banner != null || messenger == null) return;
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (active && context.mounted && banner == null) {
               banner = messenger.showMaterialBanner(
@@ -168,9 +209,9 @@ class NavigationShellScreen extends HookConsumerWidget {
         active = false;
         removeListeners();
         reloadSubscription.close();
-        if (messenger.mounted) banner?.close();
+        if (messenger != null && messenger.mounted) banner?.close();
       };
-    }, [serverHosted]);
+    }, [serverHosted, messenger]);
     useEffect(() {
       Future.microtask(() {
         if (context.mounted) {
@@ -207,6 +248,7 @@ class NavigationShellScreen extends HookConsumerWidget {
             .reconcileAfterLibraryUpdate(),
       );
     }
+
     useEffect(() {
       Future.microtask(() {
         if (context.mounted) maybeRunStartupAutoReadSweep();
@@ -230,38 +272,69 @@ class NavigationShellScreen extends HookConsumerWidget {
       };
     }, [navBarScope]);
 
-    int getAdjustedIndex(int index) {
-      if (context.windowSizeClass >= WindowSizeClass.medium) {
-        return index;
-      } else {
-        // Phone navigation omits the History branch.
-        if (index >= 2) {
-          return index +
-              1; // Browse becomes 3, Downloads becomes 4, More becomes 5
-        }
-        return index;
+    final backgroundedAt = useRef<DateTime?>(null);
+    useOnAppLifecycleStateChange((_, current) {
+      if (current == AppLifecycleState.paused ||
+          current == AppLifecycleState.hidden) {
+        backgroundedAt.value ??= DateTime.now();
+        return;
       }
-    }
-
-    int getReverseAdjustedIndex(int index) {
-      if (context.windowSizeClass >= WindowSizeClass.medium) {
-        return index;
-      } else {
-        if (index > 2) {
-          return index - 1;
-        }
-        return index;
+      if (current != AppLifecycleState.resumed) return;
+      final since = backgroundedAt.value;
+      backgroundedAt.value = null;
+      if (shouldRefreshLibraryOnResume(
+        backgroundedAt: since,
+        now: DateTime.now(),
+        offline:
+            ref.read(viewOfflineNowProvider) ||
+            ref.read(serverUnreachableProvider),
+        needsReauth: ref.read(needsReauthProvider),
+      )) {
+        ref.invalidate(updatesNewChapterCountProvider);
       }
-    }
+    });
+    final updatesBranch = StartScreen.updates.branchIndex;
+    final previousBranch = useRef<int?>(null);
+    useEffect(() {
+      final previous = previousBranch.value;
+      final isUpdates = child.currentIndex == updatesBranch;
+      previousBranch.value = child.currentIndex;
+      if (previous != null && (previous == updatesBranch) == isUpdates) {
+        return null;
+      }
+      if (isUpdates || previous == null) {
+        Future.microtask(() {
+          if (context.mounted) {
+            ref.read(updatesTabSelectedProvider.notifier).set(isUpdates);
+          }
+        });
+        return null;
+      }
+      Future.microtask(() async {
+        if (!context.mounted) return;
+        if (!ref.read(viewOfflineNowProvider) &&
+            !ref.read(serverUnreachableProvider) &&
+            !ref.read(needsReauthProvider) &&
+            !(ref.read(updateRunningSocketProvider).value ?? false)) {
+          await ref
+              .read(newChapterBadgeRepositoryProvider)
+              .markSeen()
+              .catchError((_) {});
+        }
+        if (!context.mounted || previousBranch.value == updatesBranch) return;
+        ref.read(updatesTabSelectedProvider.notifier).set(false);
+      });
+      return null;
+    }, [child.currentIndex]);
 
-    // goBranch builds no back stack; Back from a non-home root must select Library.
-    const homeBranch = 0;
-    void switchTo(int navBarIndex) {
-      final target = getAdjustedIndex(navBarIndex);
+    // goBranch builds no back stack; Back from a non-home root must select the start screen.
+    final homeBranch =
+        (ref.watch(startScreenProvider) ?? StartScreen.library).branchIndex;
+    void switchTo(int branch) {
       final activatedFromNavBar =
           navBarScope.hasFocus &&
           FocusManager.instance.highlightMode == FocusHighlightMode.traditional;
-      child.goBranch(target, initialLocation: target == child.currentIndex);
+      child.goBranch(branch, initialLocation: branch == child.currentIndex);
       ref
           .read(gamepadNavigationRegistryProvider)
           .notifyBranchChanged(focusContent: activatedFromNavBar);
@@ -296,6 +369,9 @@ class NavigationShellScreen extends HookConsumerWidget {
               Expanded(
                 key: const ValueKey('shellBody'),
                 child: Row(
+                  textDirection: effectiveNavigationRowDirection(
+                    ref.watch(navigationSideProvider) ?? NavigationSide.system,
+                  ),
                   children: [
                     FocusScope(
                       node: navBarScope,
@@ -304,7 +380,7 @@ class NavigationShellScreen extends HookConsumerWidget {
                         onDestinationSelected: switchTo,
                       ),
                     ),
-                    // Root Scaffold for banners and snackbars: right of the rail, below the top bar.
+                    // Root Scaffold for banners and snackbars: beside the rail, below the top bar.
                     Expanded(
                       child: Scaffold(
                         body: Column(
@@ -335,6 +411,7 @@ class NavigationShellScreen extends HookConsumerWidget {
         ),
       );
     } else {
+      final inSideColumn = SideColumnSlot.maybeOf(context) != null;
       scaffold = Scaffold(
         body: Column(
           children: [
@@ -345,16 +422,26 @@ class NavigationShellScreen extends HookConsumerWidget {
             _DualScreenLibraryBridge(
               isUpdatesBranchActive: child.currentIndex == 1,
             ),
+            if (inSideColumn)
+              SideColumnPortal(
+                child: BigScreenNavigationBar(
+                  selectedIndex: child.currentIndex,
+                  onDestinationSelected: switchTo,
+                  inSideColumn: true,
+                ),
+              ),
           ],
         ),
         floatingActionButtonLocation: FloatingActionButtonLocation.centerFloat,
-        bottomNavigationBar: FocusScope(
-          node: navBarScope,
-          child: SmallScreenNavigationBar(
-            selectedIndex: getReverseAdjustedIndex(child.currentIndex),
-            onDestinationSelected: switchTo,
-          ),
-        ),
+        bottomNavigationBar: inSideColumn
+            ? null
+            : FocusScope(
+                node: navBarScope,
+                child: SmallScreenNavigationBar(
+                  selectedIndex: child.currentIndex,
+                  onDestinationSelected: switchTo,
+                ),
+              ),
       );
     }
 
@@ -463,7 +550,8 @@ DualScreenSpotlightItem _buildSpotlightItem({
   final progressText = manga.chapters.totalCount > 0 && manga.hasStartedReading
       ? '${manga.readChapterCount}/${manga.chapters.totalCount} read'
       : '';
-  final sourceName = (manga.source?.displayName ?? manga.source?.name ?? '').trim();
+  final sourceName = (manga.source?.displayName ?? manga.source?.name ?? '')
+      .trim();
   final subtitleParts = [
     if (unreadText.isNotEmpty) unreadText,
     if (progressText.isNotEmpty) progressText,
@@ -708,7 +796,9 @@ class _DualScreenLibraryBridge extends HookConsumerWidget {
         var fileInfo = await manager.getFileFromCache(cacheKey);
         if (fileInfo == null) {
           final effAuth = external ? null : authType;
-          final basicToken = external ? null : ref.read(credentialsProvider).value;
+          final basicToken = external
+              ? null
+              : ref.read(credentialsProvider).value;
           final creds = external ? null : credentials;
           Map<String, String>? headers;
           if (effAuth == AuthType.basic && basicToken != null) {
@@ -759,8 +849,7 @@ class _DualScreenLibraryBridge extends HookConsumerWidget {
         catchUpSpotlightManga = libraryById[focusedManga.id] ?? focusedManga;
       } else if (catchUpSections != null &&
           catchUpSections.caughtUpNewReleases.isNotEmpty) {
-        catchUpSpotlightManga =
-            catchUpSections.caughtUpNewReleases.first.manga;
+        catchUpSpotlightManga = catchUpSections.caughtUpNewReleases.first.manga;
       } else if (catchUpSections != null &&
           catchUpSections.continueReading.isNotEmpty) {
         catchUpSpotlightManga = catchUpSections.continueReading.first.manga;
@@ -1009,7 +1098,11 @@ class _DualScreenLibraryBridge extends HookConsumerWidget {
           } else {
             final lastReadAt =
                 matchingEntry?.lastReadAt ??
-                spotlightManga.user.lastReadChapter?.user.lastReadAt
+                spotlightManga
+                    .user
+                    .lastReadChapter
+                    ?.user
+                    .lastReadAt
                     .parseTimestamp;
             final fetchedAt =
                 matchingEntry?.latestFetchedAt ??

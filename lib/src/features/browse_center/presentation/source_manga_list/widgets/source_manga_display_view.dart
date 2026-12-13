@@ -18,6 +18,7 @@ import '../../../../../utils/extensions/custom_extensions.dart';
 import '../../../../../utils/misc/toast/toast.dart';
 import '../../../../../utils/motion/reduce_motion.dart';
 import '../../../../../widgets/selection_action_bar.dart';
+import '../../../../library/domain/category/category_model.dart';
 import '../../../../library/presentation/library/controller/library_controller.dart';
 import '../../../../library/presentation/library/controller/library_manga_list.dart';
 import '../../../../manga_book/data/manga_book/manga_book_repository.dart';
@@ -26,6 +27,7 @@ import '../../../../manga_book/domain/manga/manga_model.dart';
 import '../../../../manga_book/presentation/manga_details/widgets/add_to_library_category.dart';
 import '../../../../manga_book/presentation/manga_details/widgets/duplicate_manga_dialog.dart';
 import '../../../../manga_book/presentation/manga_details/widgets/migrate_duplicate.dart';
+import '../../../../settings/presentation/appearance/widgets/eink_mode/eink_mode_settings.dart';
 import '../../../domain/source/source_model.dart';
 import '../controller/bulk_duplicate_flow.dart';
 import '../controller/source_manga_controller.dart';
@@ -43,6 +45,7 @@ class SourceMangaDisplayView extends HookConsumerWidget {
     required this.sourceId,
     required this.sourceType,
     this.source,
+    this.resetKey,
     this.onSelectingChanged,
   });
 
@@ -50,16 +53,23 @@ class SourceMangaDisplayView extends HookConsumerWidget {
   final SourceDto? source;
   final String sourceId;
   final SourceType sourceType;
+  final Object? resetKey;
   final ValueChanged<bool>? onSelectingChanged;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final einkMode = ref.watch(eInkModeProvider).ifNull();
     final DisplayMode displayMode =
         ref.watch(sourceDisplayModeProvider) ??
         DBKeys.sourceDisplayMode.initial;
 
     final selection = useState<Set<int>>(const {});
+    final lastSelectedId = useState<int?>(null);
     final selecting = selection.value.isNotEmpty;
+    useEffect(() {
+      if (!selecting) lastSelectedId.value = null;
+      return null;
+    }, [selecting]);
     useEffect(() {
       final callback = onSelectingChanged;
       if (callback == null || !selecting) return null;
@@ -83,28 +93,17 @@ class SourceMangaDisplayView extends HookConsumerWidget {
 
     void toggleSelection(int id) {
       final next = {...selection.value};
-      next.contains(id) ? next.remove(id) : next.add(id);
+      if (next.add(id)) {
+        lastSelectedId.value = id;
+      } else {
+        next.remove(id);
+        if (next.isEmpty) lastSelectedId.value = null;
+      }
       selection.value = next;
       // Selection can start with focus elsewhere (menu, search box).
-      if (desktop && next.isNotEmpty) gridFocusNode.requestFocus();
-    }
-
-    Future<int> addAndReflect(List<int> ids) async {
-      if (ids.isEmpty) return 0;
-      final result = await AsyncValue.guard(
-        () =>
-            container.read(mangaBookRepositoryProvider).addMangasToLibrary(ids),
-      );
-      if (result is! AsyncData<List<int>>) return 0;
-      final addedIds = result.value;
-      final idSet = addedIds.toSet();
-      controller.mapItems(
-        (m) => idSet.contains(m.id)
-            ? m.copyWith(user: m.user.copyWith(inLibrary: true))
-            : m,
-      );
-      container.invalidate(libraryMangaListProvider);
-      return addedIds.length;
+      if (desktop && next.isNotEmpty && !gridFocusNode.hasFocus) {
+        gridFocusNode.requestFocus();
+      }
     }
 
     Future<void> addMangasToLibrary(List<MangaDto> selected) async {
@@ -128,6 +127,79 @@ class SourceMangaDisplayView extends HookConsumerWidget {
         }
         if (!context.mounted) return;
 
+        final targetSourceId = selected.first.sourceId.isNotEmpty
+            ? selected.first.sourceId
+            : sourceId;
+        List<int>? bulkCategories;
+        var categoryCancelled = false;
+
+        Future<List<int>?> ensureBulkCategories() async {
+          if (bulkCategories != null) return bulkCategories;
+          if (categoryCancelled) return null;
+          final targetResult = await AsyncValue.guard(
+            () => resolveAddCategories(container, targetSourceId),
+          );
+          if (targetResult
+              is! AsyncData<({int resolved, List<CategoryDto> categories})>) {
+            if (context.mounted) {
+              targetResult.showToastOnError(container.read(toastProvider));
+            }
+            categoryCancelled = true;
+            return null;
+          }
+          final target = targetResult.value;
+          if (target.resolved > 0) return bulkCategories = [target.resolved];
+          if (target.resolved == 0) return bulkCategories = const [];
+          if (!context.mounted) {
+            categoryCancelled = true;
+            return null;
+          }
+          final picked = await showDialog<List<int>>(
+            context: context,
+            animationStyle: context.motionStyle,
+            builder: (context) =>
+                SetCategoriesOnAddDialog(categories: target.categories),
+          );
+          if (picked == null) {
+            categoryCancelled = true;
+            return null;
+          }
+          return bulkCategories = picked;
+        }
+
+        Future<int> addAndReflect(List<int> ids) async {
+          if (ids.isEmpty) return 0;
+          final categories = await ensureBulkCategories();
+          if (categories == null) return 0;
+          final result = await AsyncValue.guard(
+            () => container
+                .read(mangaBookRepositoryProvider)
+                .addMangasToLibrary(ids),
+          );
+          if (result is! AsyncData<List<int>>) return 0;
+          final addedIds = result.value;
+          if (addedIds.isNotEmpty && categories.isNotEmpty) {
+            final catResult = await AsyncValue.guard(
+              () => container
+                  .read(mangaBookRepositoryProvider)
+                  .updateMangasCategories(addedIds, addTo: categories),
+            );
+            if (catResult.hasError && context.mounted) {
+              container
+                  .read(toastProvider)
+                  ?.showError(context.l10n.categoryAssignFailed);
+            }
+          }
+          final idSet = addedIds.toSet();
+          controller.mapItems(
+            (m) => idSet.contains(m.id)
+                ? m.copyWith(user: m.user.copyWith(inLibrary: true))
+                : m,
+          );
+          container.invalidate(libraryMangaListProvider);
+          return addedIds.length;
+        }
+
         final split = splitSelectionForDuplicates(
           selection: selected,
           library: library,
@@ -135,7 +207,7 @@ class SourceMangaDisplayView extends HookConsumerWidget {
 
         var added = await addAndReflect(split.cleanIds);
         var skipped = 0;
-        if (!context.mounted) return;
+        if (!context.mounted || categoryCancelled) return;
 
         // Duplicate hits may refer to earlier selections, so resolve cards from both lists.
         final cardPool = [...?library, ...selected];
@@ -196,10 +268,13 @@ class SourceMangaDisplayView extends HookConsumerWidget {
               stop = true;
           }
           if (!context.mounted) return;
-          if (stop) break;
+          if (stop || categoryCancelled) break;
         }
 
-        if (!context.mounted) return;
+        if (!context.mounted ||
+            (categoryCancelled && added == 0 && skipped == 0)) {
+          return;
+        }
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
@@ -260,6 +335,42 @@ class SourceMangaDisplayView extends HookConsumerWidget {
       }
     }
 
+    void selectAll() => selection.value = {
+      for (final m in controller.items ?? const <MangaDto>[]) m.id,
+    };
+
+    final phoneSelectionBar = !desktop && selecting
+        ? SelectionActionBar(
+            clearsSystemNav: true,
+            leading: [
+              IconButton(
+                tooltip: 'Clear',
+                icon: const Icon(FluentIcons.dismiss_24_regular),
+                onPressed: () {
+                  selection.value = const {};
+                  lastSelectedId.value = null;
+                },
+              ),
+              Text(
+                '${selection.value.length}',
+                style: context.textTheme.titleMedium,
+              ),
+            ],
+            actions: [
+              IconButton(
+                tooltip: 'Select all',
+                icon: const Icon(FluentIcons.select_all_on_24_regular),
+                onPressed: selectAll,
+              ),
+              IconButton(
+                tooltip: context.l10n.addToLibrary,
+                icon: const Icon(FluentIcons.heart_24_regular),
+                onPressed: addBusy.value ? null : addSelectionToLibrary,
+              ),
+            ],
+          )
+        : null;
+
     final display = switch (displayMode) {
       DisplayMode.grid => SourceMangaGridView(
         sourceId: sourceId,
@@ -271,6 +382,9 @@ class SourceMangaDisplayView extends HookConsumerWidget {
         onToggleSelection: toggleSelection,
         onAddToLibrary: addSingleToLibrary,
         addEnabled: !addBusy.value,
+        resetKey: resetKey,
+        lastSelectedId: selecting ? lastSelectedId.value : null,
+        einkBottomBar: einkMode ? phoneSelectionBar : null,
       ),
       DisplayMode.list || DisplayMode.descriptiveList => SourceMangaListView(
         controller: controller,
@@ -278,6 +392,9 @@ class SourceMangaDisplayView extends HookConsumerWidget {
         selectedIds: selection.value,
         selecting: selecting,
         onToggleSelection: toggleSelection,
+        resetKey: resetKey,
+        lastSelectedId: selecting ? lastSelectedId.value : null,
+        einkBottomBar: einkMode ? phoneSelectionBar : null,
       ),
       // Map saved comfortableGrid values to the source picker's supported grid.
       DisplayMode.coverOnly ||
@@ -291,12 +408,12 @@ class SourceMangaDisplayView extends HookConsumerWidget {
         onToggleSelection: toggleSelection,
         onAddToLibrary: addSingleToLibrary,
         addEnabled: !addBusy.value,
+        resetKey: resetKey,
+        lastSelectedId: selecting ? lastSelectedId.value : null,
+        einkBottomBar: einkMode ? phoneSelectionBar : null,
       ),
     };
 
-    void selectAll() => selection.value = {
-      for (final m in controller.items ?? const <MangaDto>[]) m.id,
-    };
     final desktopBody = Column(
       children: [
         if (selecting)
@@ -360,47 +477,20 @@ class SourceMangaDisplayView extends HookConsumerWidget {
                 child: desktopBody,
               ),
             )
-          : Stack(
-              children: [
-                display,
-                if (selecting)
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
-                    child: SelectionActionBar(
-                      clearsSystemNav: true,
-                      leading: [
-                        IconButton(
-                          tooltip: 'Clear',
-                          icon: const Icon(FluentIcons.dismiss_24_regular),
-                          onPressed: () => selection.value = const {},
-                        ),
-                        Text(
-                          '${selection.value.length}',
-                          style: context.textTheme.titleMedium,
-                        ),
-                      ],
-                      actions: [
-                        IconButton(
-                          tooltip: 'Select all',
-                          icon: const Icon(
-                            FluentIcons.select_all_on_24_regular,
-                          ),
-                          onPressed: selectAll,
-                        ),
-                        IconButton(
-                          tooltip: context.l10n.addToLibrary,
-                          icon: const Icon(FluentIcons.heart_24_regular),
-                          onPressed: addBusy.value
-                              ? null
-                              : addSelectionToLibrary,
-                        ),
-                      ],
-                    ),
-                  ),
-              ],
-            ),
+          : einkMode
+              ? display
+              : Stack(
+                  children: [
+                    display,
+                    if (phoneSelectionBar != null)
+                      Positioned(
+                        left: 0,
+                        right: 0,
+                        bottom: 0,
+                        child: phoneSelectionBar,
+                      ),
+                  ],
+                ),
     );
   }
 }

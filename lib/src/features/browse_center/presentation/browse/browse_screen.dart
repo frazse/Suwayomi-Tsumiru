@@ -22,6 +22,7 @@ import '../../../hotkeys/presentation/gamepad_navigation.dart';
 import '../../../migration/controller/bulk_migration_providers.dart';
 import '../../../quick_open/presentation/unified_search/desktop_search_field.dart';
 import '../../../quick_open/presentation/unified_search/phone_search_view.dart';
+import '../../../settings/presentation/appearance/widgets/eink_mode/eink_mode_settings.dart';
 import '../../../settings/presentation/library/widgets/persistent_search_bar/persistent_search_bar.dart';
 import '../extension/controller/extension_controller.dart';
 import '../extension/controller/extension_update_badge.dart';
@@ -162,12 +163,17 @@ class BrowseScreen extends HookConsumerWidget {
                 Expanded(
                   child: TouchTabPager(
                     controller: tabController,
+                    swipeable: !ref.watch(eInkModeProvider).ifNull(),
                     children: children,
                   ),
                 ),
               ],
             )
-          : TouchTabPager(controller: tabController, children: children),
+          : TouchTabPager(
+              controller: tabController,
+              swipeable: !ref.watch(eInkModeProvider).ifNull(),
+              children: children,
+            ),
     );
     return topBar
         ? TopBarSlot(

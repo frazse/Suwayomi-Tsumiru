@@ -12,6 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:tsumiru/src/constants/app_theme.dart';
 import 'package:tsumiru/src/features/manga_book/domain/manga/graphql/__generated__/fragment.graphql.dart';
 import 'package:tsumiru/src/features/manga_book/domain/manga/manga_model.dart';
 import 'package:tsumiru/src/features/manga_book/presentation/manga_details/controller/manga_details_controller.dart';
@@ -19,6 +20,9 @@ import 'package:tsumiru/src/features/manga_book/presentation/reader/widgets/chro
 import 'package:tsumiru/src/global_providers/global_providers.dart';
 import 'package:tsumiru/src/graphql/__generated__/schema.graphql.dart';
 import 'package:tsumiru/src/l10n/generated/app_localizations.dart';
+import 'package:tsumiru/src/utils/platform/platform_runtime.dart';
+import 'package:tsumiru/src/utils/theme/app_theme_builder.dart';
+import 'package:tsumiru/src/widgets/compact_switch.dart';
 
 class _FakeMangaWithId extends MangaWithId {
   _FakeMangaWithId(this.manga);
@@ -80,7 +84,7 @@ class _SheetHost extends ConsumerWidget {
 void main() {
   late ValueNotifier<bool> visibility;
 
-  Future<void> pumpHost(WidgetTester tester) async {
+  Future<void> pumpHost(WidgetTester tester, {ThemeData? theme}) async {
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
     visibility = ValueNotifier(true);
@@ -95,6 +99,7 @@ void main() {
           ).overrideWith(() => _FakeMangaWithId(_manga())),
         ],
         child: MaterialApp(
+          theme: theme,
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           home: _SheetHost(visibility: visibility, padding: ValueNotifier(0.0)),
@@ -140,5 +145,45 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(ReaderSettingsDialog), findsNothing);
     expect(visibility.value, true);
+  });
+
+  testWidgets('Android Dual screen tab exposes the Long strip split switch', (
+    tester,
+  ) async {
+    debugAndroidOverride = true;
+    addTearDown(() => debugAndroidOverride = null);
+    await pumpHost(tester);
+    await openSheet(tester);
+    await tester.ensureVisible(find.text('Dual screen'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Dual screen'));
+    await tester.pumpAndSettle();
+
+    final splitLabel = find.text('Split long strips across displays');
+    final tile = find.ancestor(
+      of: splitLabel,
+      matching: find.byType(CompactSwitchListTile),
+    );
+    expect(tester.widget<CompactSwitchListTile>(tile).value, true);
+    await tester.tap(splitLabel);
+    await tester.pumpAndSettle();
+    expect(tester.widget<CompactSwitchListTile>(tile).value, false);
+  });
+
+  testWidgets('opens in E-ink (flat) theme and displays content', (
+    tester,
+  ) async {
+    await pumpHost(
+      tester,
+      theme: buildAppTheme(
+        theme: AppTheme.custom,
+        brightness: Brightness.light,
+        customSeed: Colors.blue,
+        amoled: false,
+        eink: true,
+      ),
+    );
+    await openSheet(tester);
+    expect(find.text('Custom filter'), findsOneWidget);
   });
 }

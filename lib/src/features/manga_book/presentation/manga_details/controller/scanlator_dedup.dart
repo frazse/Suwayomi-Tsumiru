@@ -4,14 +4,12 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-import '../../../../../utils/extensions/custom_extensions.dart';
 import '../../../domain/chapter/chapter_model.dart';
+import '../../../domain/manga/manga_model.dart' show scanlatorGroupName;
 
-/// Group key for chapters with no scanlator; displayed via l10n as "Unknown".
-const String kUnknownScanlatorGroup = '';
+export '../../../domain/manga/manga_model.dart' show kUnknownScanlatorGroup;
 
-String scanlatorGroupOf(ChapterDto c) =>
-    c.scanlator.isNotBlank ? c.scanlator! : kUnknownScanlatorGroup;
+String scanlatorGroupOf(ChapterDto c) => scanlatorGroupName(c.scanlator);
 
 /// Filters the chapter list according to ranked [preferred] scanlation groups.
 ///
@@ -114,7 +112,9 @@ List<ChapterDto> filterPreferredScanlators(
             wg.value.any(
               (whole) =>
                   selectedIds.contains(whole.id) &&
-                  parts.every((part) => _volumesCompatible(whole.name, part.name)),
+                  parts.every(
+                    (part) => _volumesCompatible(whole.name, part.name),
+                  ),
             ),
       );
       if (coveredByHigherWhole) {
@@ -150,7 +150,9 @@ List<ChapterDto> filterPreferredScanlators(
         (sg) =>
             sg.key != wholeGroup &&
             outranks(sg.key, wholeGroup) &&
-            sg.value.every((part) => _volumesCompatible(part.name, target.name)),
+            sg.value.every(
+              (part) => _volumesCompatible(part.name, target.name),
+            ),
       );
       if (coveredByHigherSplits) {
         selectedIds.remove(target.id);
@@ -162,7 +164,9 @@ List<ChapterDto> filterPreferredScanlators(
     final group = scanlatorGroupOf(chapter);
     if (chapter.id == keepChapterId ||
         preferredRank.containsKey(group) ||
-        !preferredUnnumberedNames.contains(_normalizedChapterName(chapter.name))) {
+        !preferredUnnumberedNames.contains(
+          _normalizedChapterName(chapter.name),
+        )) {
       selectedIds.add(chapter.id);
     }
   }
@@ -500,7 +504,9 @@ bool _volumesCompatible(String aName, String bName) {
 }
 
 bool _isWholeChapterNumber(double value) =>
-    value >= 0 && value.isFinite && (value - value.roundToDouble()).abs() < 1e-4;
+    value >= 0 &&
+    value.isFinite &&
+    (value - value.roundToDouble()).abs() < 1e-4;
 
 bool _isHalfChapterNumber(double value) {
   if (value < 0 || !value.isFinite) return false;
@@ -579,9 +585,7 @@ _indexWholeAndSplitChapters(List<ChapterDto> allChapters) {
           if (!_isHighFractionChapter(c.chapterNumber)) c,
       ];
       final allowHighFractions =
-          lowFractions.length >= 2 &&
-          tenths.contains(3) &&
-          tenths.contains(4);
+          lowFractions.length >= 2 && tenths.contains(3) && tenths.contains(4);
 
       final validSplits = <ChapterDto>[];
       for (final c in candidates) {
@@ -668,9 +672,7 @@ List<ScanlatorReadMatch> reconcileMatchesForReadNumbers(
       final tenths = <int>{
         for (final c in targets) ?_splitTenth(c.chapterNumber),
       };
-      if (targets.length < 2 ||
-          !tenths.contains(1) ||
-          !tenths.contains(2)) {
+      if (targets.length < 2 || !tenths.contains(1) || !tenths.contains(2)) {
         continue;
       }
 

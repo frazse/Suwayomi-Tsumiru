@@ -109,9 +109,7 @@ class MangaDetailsScreen extends HookConsumerWidget {
           : null,
       onSecondaryAction: () => showModalBottomSheet(
         context: context,
-        shape: RoundedRectangleBorder(
-          borderRadius: KBorderRadius.rT16.radius,
-        ),
+        shape: RoundedRectangleBorder(borderRadius: KBorderRadius.rT16.radius),
         clipBehavior: Clip.hardEdge,
         builder: (_) => MangaChapterOrganizer(mangaId: mangaId),
         sheetAnimationStyle: context.motionStyle,
@@ -291,16 +289,13 @@ class MangaDetailsScreen extends HookConsumerWidget {
         final chapters = filteredChapterList.value ?? const <ChapterDto>[];
         final totalCount = allChaptersRaw?.length ?? chapters.length;
         final unreadCount =
-            allChaptersRaw
-                ?.where((c) => !c.user.isRead.ifNull())
-                .length ??
+            allChaptersRaw?.where((c) => !c.user.isRead.ifNull()).length ??
             chapters.where((c) => !c.user.isRead.ifNull()).length;
         final filterMode = filterUnread == true
             ? 'unread'
             : (filterDownloaded == true ? 'downloaded' : 'all');
         final resumeCh = firstUnreadChapter;
-        final hasProgress =
-            m?.user.lastReadChapter?.hasReadingProgress == true;
+        final hasProgress = m?.user.lastReadChapter?.hasReadingProgress == true;
         final resumeLabel = resumeCh == null
             ? null
             : '${hasProgress ? resumeText : startText} ${resumeCh.name}';
@@ -514,9 +509,9 @@ class MangaDetailsScreen extends HookConsumerWidget {
     latestManga.value = manga;
     final libraryChecked = useRef(false);
     void refreshLibraryAfterExit() {
-      if (libraryChecked.value || categoryId == null) return;
+      if (libraryChecked.value) return;
       libraryChecked.value = true;
-      final id = categoryId!;
+      final id = categoryId;
       final current = latestManga.value;
       // Every action re-fetches the series; mid-refetch, assume it changed.
       final fresh = current.isLoading ? null : current.value;
@@ -528,9 +523,17 @@ class MangaDetailsScreen extends HookConsumerWidget {
             .value
             ?.where((m) => m.id == mangaId)
             .firstOrNull;
-        if (!libraryEntryOutdated(listed, fresh)) return;
+        if (!shouldRefreshLibraryOnMangaExit(
+          categoryId: id,
+          listed: listed,
+          fresh: fresh,
+        )) {
+          return;
+        }
         providerContainer.invalidate(libraryMangaListProvider);
-        providerContainer.invalidate(categoryMangaListProvider(id));
+        if (id != null) {
+          providerContainer.invalidate(categoryMangaListProvider(id));
+        }
       });
     }
 
@@ -603,9 +606,11 @@ class MangaDetailsScreen extends HookConsumerWidget {
                   onPressed: () {
                     showModalBottomSheet(
                       context: context,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: KBorderRadius.rT16.radius,
-                      ),
+                      shape:
+                          context.theme.bottomSheetTheme.shape ??
+                          RoundedRectangleBorder(
+                            borderRadius: KBorderRadius.rT16.radius,
+                          ),
                       clipBehavior: Clip.hardEdge,
                       builder: (_) => MangaChapterOrganizer(mangaId: mangaId),
                       sheetAnimationStyle: context.motionStyle,
@@ -616,9 +621,11 @@ class MangaDetailsScreen extends HookConsumerWidget {
               ),
             if (!twoColumn)
               PopupMenuButton(
-                shape: RoundedRectangleBorder(
-                  borderRadius: KBorderRadius.r16.radius,
-                ),
+                shape:
+                    context.theme.popupMenuTheme.shape ??
+                    RoundedRectangleBorder(
+                      borderRadius: KBorderRadius.r16.radius,
+                    ),
                 icon: const Icon(FluentIcons.more_vertical_24_regular),
                 itemBuilder: (context) => [
                   if (ref.watch(showRecommendationsProvider).ifNull(true) &&
@@ -733,7 +740,10 @@ class MangaDetailsScreen extends HookConsumerWidget {
                                 : Color.lerp(Colors.transparent, surface, t),
                             elevation: 0,
                             scrolledUnderElevation: 0,
-                            flexibleSpace: twoColumn || t >= 1
+                            flexibleSpace:
+                                twoColumn ||
+                                    t >= 1 ||
+                                    BrandColors.of(context).flat
                                 ? null
                                 : DecoratedBox(
                                     decoration: BoxDecoration(
@@ -927,7 +937,9 @@ class MultiSelectPopupButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return PopupMenuButton(
-      shape: RoundedRectangleBorder(borderRadius: KBorderRadius.r16.radius),
+      shape:
+          context.theme.popupMenuTheme.shape ??
+          RoundedRectangleBorder(borderRadius: KBorderRadius.r16.radius),
       icon: const Icon(FluentIcons.more_vertical_24_regular),
       itemBuilder: (context) => [
         PopupMenuItem(

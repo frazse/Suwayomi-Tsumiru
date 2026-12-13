@@ -43,101 +43,49 @@ class OfflineSync {
   /// Capture before fetching metadata to order it against concurrent push acknowledgements.
   int get syncGeneration => _db.syncGeneration;
 
-  Future<void> syncMangas(
-    List<MangaDto> mangas, {
-    required int fetchedAtGen,
-  }) => _track(() => _syncMangas(mangas, fetchedAtGen: fetchedAtGen));
+  /// What the catalogue holds for every series, read once for a library run
+  /// rather than twice per series.
+  Future<MirrorState> mirrorState() async => (
+    keys: await _db.mirrorKeys(),
+    unaligned: await _db.mangaWithUnalignedReadStates(),
+  );
 
-  Future<void> _syncMangas(
-    List<MangaDto> mangas, {
-    required int fetchedAtGen,
-  }) async {
-    if (!_current || mangas.isEmpty) return;
-    const chunkSize = 40;
-    final settleIds = <int>[];
-    for (var start = 0; start < mangas.length; start += chunkSize) {
-      if (!_current) return;
-      final end = (start + chunkSize).clamp(0, mangas.length);
-      final now = DateTime.now();
-      await _db.transaction(() async {
-        for (var i = start; i < end; i++) {
-          final manga = mangas[i];
-          await _db.upsertMangaMetadata(
-            id: manga.id,
-            title: manga.title,
-            thumbnailUrl: manga.thumbnailUrl,
-            thumbnailUrlLastFetched: manga.thumbnailUrlLastFetched,
-            updatedAt: now,
-            sourceId: manga.source?.id,
-            sourceName: manga.source?.name,
-            sourceLang: manga.source?.lang,
-            sourceContentWarning: manga.source?.contentWarning.name,
-            genre: manga.genre.isEmpty ? null : jsonEncode(manga.genre),
-            status: manga.status.name,
-            unreadCount: manga.user.unreadCount,
-            downloadCount: manga.user.downloadCount,
-            bookmarkCount: manga.user.bookmarkCount,
-            inLibraryAt: manga.user.inLibrary
-                ? manga.user.inLibraryAt
-                : kLibraryRemovedSentinel,
-            latestFetchedAt: manga.latestFetchedChapter?.fetchedAt,
-            latestUploadedAt: manga.latestUploadedChapter?.uploadDate,
-            lastReadAt: manga.user.lastReadChapter?.user.lastReadAt,
-            metaJson: jsonEncode({for (final e in manga.meta) e.key: e.value}),
-            totalChapters: manga.chapters.totalCount,
-            chapterSortMode: chapterSortAxisFromMeta(
-              (key) => manga.meta.firstWhereOrNull((m) => m.key == key)?.value,
-            ),
-          );
-          final skipped = await _db.alignSyncedReadBaseline(
-            manga.id,
-            upToGen: fetchedAtGen,
-          );
-          if (skipped > 0) settleIds.add(manga.id);
-          await _db.replaceMangaCategories(
-            manga.id,
-            manga.categories.nodes.map((c) => c.id).toList(),
-          );
-        }
-      });
-      if (end < mangas.length) {
-        // Yield between chunks so foreground reads (e.g. opening a series) are never starved.
-        await Future<void>.delayed(const Duration(milliseconds: 16));
-      }
-    }
-    if (!_current) return;
-    if (refetchManga != null) {
-      for (final mangaId in settleIds) {
-        if (!_current) return;
-        final retryGen = _db.syncGeneration;
-        final fresh = await refetchManga!(mangaId);
-        if (!_current) return;
-        if (fresh != null && fresh.user.inLibrary) {
-          await _syncManga(fresh, fetchedAtGen: retryGen, isSettleRetry: true);
-        }
-      }
-    }
-    if (_current) await onSynced?.call();
-  }
-
-  Future<void> syncManga(
+  /// False when the series was skipped: the catalogue already holds these
+  /// values (see [OfflineMangas.mirrorKey]) and no acknowledged read state of
+  /// it awaits alignment, so the write would change nothing. Library
+  /// refetches mostly return the same values, and every write takes the
+  /// catalogue's writer. [known] comes from [mirrorState].
+  Future<bool> syncManga(
     MangaDto manga, {
     required int fetchedAtGen,
     bool isSettleRetry = false,
+    MirrorState? known,
   }) => _track(
     () => _syncManga(
       manga,
       fetchedAtGen: fetchedAtGen,
       isSettleRetry: isSettleRetry,
+      known: known,
     ),
   );
 
-  Future<void> _syncManga(
+  Future<bool> _syncManga(
     MangaDto manga, {
     required int fetchedAtGen,
     required bool isSettleRetry,
+    MirrorState? known,
   }) async {
-    if (!_current) return;
+    if (!_current) return false;
+    final key = _mirrorKey(manga);
+    final state =
+        known ??
+        (
+          keys: await _db.mirrorKeys(mangaId: manga.id),
+          unaligned: await _db.mangaWithUnalignedReadStates(mangaId: manga.id),
+        );
+    if (state.keys[manga.id] == key && !state.unaligned.contains(manga.id)) {
+      return false;
+    }
     // Counts and baselines must commit together to avoid double-counting after a crash.
     var skippedLateAcks = 0;
     await _db.transaction(() async {
@@ -175,21 +123,24 @@ class OfflineSync {
       );
     });
     // One later fetch settles acknowledgements that raced this aggregate.
-    if (!_current) return;
+    if (!_current) return true;
     if (skippedLateAcks > 0 && !isSettleRetry && refetchManga != null) {
       final retryGen = _db.syncGeneration;
       final fresh = await refetchManga!(manga.id);
-      if (!_current) return;
+      if (!_current) return true;
       if (fresh != null && fresh.user.inLibrary) {
         await _syncManga(fresh, fetchedAtGen: retryGen, isSettleRetry: true);
-        return;
+        return true;
       }
     }
     await _db.replaceMangaCategories(
       manga.id,
       manga.categories.nodes.map((c) => c.id).toList(),
     );
+    // Only a complete mirror that settled every acknowledgement is reusable.
+    if (skippedLateAcks == 0) await _db.setMirrorKey(manga.id, key);
     if (_current) await onSynced?.call();
+    return true;
   }
 
   static bool _keepReadBaseline(OfflineChapter? row, ChapterDto server) {
@@ -206,24 +157,27 @@ class OfflineSync {
   Future<Set<int>> _syncChapters(List<ChapterDto> chapters) async {
     if (!_current) return {};
     final now = DateTime.now();
-    // Preserve pending local changes until up-sync succeeds.
-    final dirty = {for (final c in await _db.dirtyChapters()) c.id: c};
-    if (!_current) return {};
-    // Persisted baselines survive a restart between acknowledgement and aggregate refresh.
-    final existingRows = await _db.chaptersByIds([
-      for (final c in chapters) c.id,
-    ]);
-    if (!_current) return {};
-    final newlyRead = <int>{
-      for (final c in chapters)
-        if (!(dirty[c.id]?.readStateDirty ?? false) &&
-            existingRows[c.id] != null &&
-            !existingRows[c.id]!.isRead &&
-            c.user.isRead)
-          c.id,
-    };
+    var newlyRead = <int>{};
+    // Reads stay inside the transaction: outside it they run on a reader
+    // connection and can miss a local write still in flight, which the
+    // upsert would then overwrite with the server's value.
     // Mixed real and fallback chapter numbers could falsely merge distinct chapters after interruption.
-    await _db.transaction(() async {
+    final applied = await _db.transaction(() async {
+      // Preserve pending local changes until up-sync succeeds.
+      final dirty = {for (final c in await _db.dirtyChapters()) c.id: c};
+      // Persisted baselines survive a restart between acknowledgement and aggregate refresh.
+      final existingRows = await _db.chaptersByIds([
+        for (final c in chapters) c.id,
+      ]);
+      if (!_current) return false;
+      newlyRead = {
+        for (final c in chapters)
+          if (!(dirty[c.id]?.readStateDirty ?? false) &&
+              existingRows[c.id] != null &&
+              !existingRows[c.id]!.isRead &&
+              c.user.isRead)
+            c.id,
+      };
       for (final c in chapters) {
         final local = dirty[c.id];
         // Preserve each field only under its own dirty flag.
@@ -256,11 +210,12 @@ class OfflineSync {
           lastReadAt: c.user.lastReadAt,
         );
       }
+      return true;
     });
 
     // Orphan missing downloaded chapters only; active downloads belong to the worker.
     // An empty fetch must never orphan everything; gone rows without device content can be deleted.
-    if (!_current) return {};
+    if (!applied || !_current) return {};
     final serverIdsByManga = <int, Set<int>>{};
     for (final c in chapters) {
       (serverIdsByManga[c.mangaId] ??= <int>{}).add(c.id);
@@ -367,3 +322,39 @@ class OfflineSync {
     if (_current) await onSynced?.call();
   }
 }
+
+/// Mirror keys per series, and the series with read states to align; see
+/// [OfflineSync.mirrorState].
+typedef MirrorState = ({Map<int, String> keys, Set<int> unaligned});
+
+// Only what the mirror writes: the aggregate also carries values the server
+// computes per request (age, chaptersAge), so two identical fetches never
+// compare equal as DTOs. The version prefix changes with the key's contents,
+// so a key from an older build never matches without a schema step.
+const _mirrorKeyVersion = '1:';
+String _mirrorKey(MangaDto manga) =>
+    _mirrorKeyVersion +
+    jsonEncode([
+      manga.title,
+      manga.thumbnailUrl,
+      manga.thumbnailUrlLastFetched,
+      manga.source?.id,
+      manga.source?.name,
+      manga.source?.lang,
+      manga.source?.contentWarning.name,
+      manga.genre,
+      manga.status.name,
+      manga.user.unreadCount,
+      manga.user.downloadCount,
+      manga.user.bookmarkCount,
+      manga.user.inLibrary,
+      manga.user.inLibraryAt,
+      manga.latestFetchedChapter?.fetchedAt,
+      manga.latestUploadedChapter?.uploadDate,
+      manga.user.lastReadChapter?.user.lastReadAt,
+      [
+        for (final e in manga.meta) [e.key, e.value],
+      ],
+      manga.chapters.totalCount,
+      [for (final c in manga.categories.nodes) c.id],
+    ]);

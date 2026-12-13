@@ -6,6 +6,7 @@ import '../../../../../../graphql/__generated__/schema.graphql.dart';
 import '../../../../../../utils/extensions/custom_extensions.dart';
 import '../../../../../../utils/motion/reduce_motion.dart';
 import '../../../../../../widgets/compact_switch.dart';
+import '../../../../../../widgets/custom_circular_progress_indicator.dart';
 import '../../../../../../widgets/desktop/desktop_page_frame.dart';
 import '../../../../../../widgets/input_popup/domain/settings_prop_type.dart';
 import '../../../../../../widgets/input_popup/settings_prop_tile.dart';
@@ -33,6 +34,7 @@ class _WebInterfaceSectionState extends ConsumerState<WebInterfaceSection> {
   Fragment$WebInterfaceUpdateStatusDto? _status;
   Enum$WebUIFlavor? _originalFlavor;
   Enum$WebUIFlavor? _checkedFlavor;
+  Enum$WebUIFlavor? _switchedFlavor;
   WebInterfaceInstaller? _installer;
   bool _busy = false;
   bool _installStarted = false;
@@ -50,7 +52,10 @@ class _WebInterfaceSectionState extends ConsumerState<WebInterfaceSection> {
     final finished = status?.state == Enum$UpdateState.FINISHED;
     setState(() {
       _status = status;
-      _installing = !finished && status?.state != Enum$UpdateState.ERROR;
+      _installing =
+          !finished &&
+          status?.state != Enum$UpdateState.ERROR &&
+          status?.state != Enum$UpdateState.IDLE;
       if (finished) {
         _check = null;
         _originalFlavor = null;
@@ -62,11 +67,12 @@ class _WebInterfaceSectionState extends ConsumerState<WebInterfaceSection> {
     }
   }
 
-  Future<void> _install() => _run(() async {
+  Future<void> _install({Enum$WebUIFlavor? switchedTo}) => _run(() async {
     setState(() {
       _installStarted = true;
       _installing = true;
       _status = null;
+      _switchedFlavor = switchedTo;
     });
     _installer?.dispose();
     _installer = WebInterfaceInstaller(
@@ -210,7 +216,9 @@ class _WebInterfaceSectionState extends ConsumerState<WebInterfaceSection> {
     } else if (_installStarted && _status?.state == Enum$UpdateState.ERROR) {
       updateText = context.l10n.webInterfaceUpdateFailed;
     } else if (_installStarted && _status?.state == Enum$UpdateState.FINISHED) {
-      updateText = context.l10n.webInterfaceInstalled;
+      updateText = _switchedFlavor != null
+          ? context.l10n.webInterfaceSwitched(_flavorName(_switchedFlavor!))
+          : context.l10n.webInterfaceInstalled;
     } else if (check != null) {
       updateText = check.updateAvailable
           ? _originalFlavor != null &&
@@ -245,7 +253,7 @@ class _WebInterfaceSectionState extends ConsumerState<WebInterfaceSection> {
       children: [
         const DesktopPageLeadingGap(16),
         if (canManage && settings.isLoading && !settings.hasValue)
-          const ListTile(title: LinearProgressIndicator()),
+          const ListTile(title: BusyLinearProgressIndicator()),
         if (canManage && settings.hasValue && data == null)
           ListTile(subtitle: Text(context.l10n.webInterfaceUnsupported)),
         if (!canManage)
@@ -278,8 +286,20 @@ class _WebInterfaceSectionState extends ConsumerState<WebInterfaceSection> {
                               await _write(
                                 Input$PartialSettingsTypeInput(
                                   webUIFlavor: value,
+                                  webUIChannel:
+                                      data.webUIChannel ==
+                                              Enum$WebUIChannel.BUNDLED &&
+                                          value != Enum$WebUIFlavor.WEBUI &&
+                                          value != Enum$WebUIFlavor.CUSTOM
+                                      ? Enum$WebUIChannel.STABLE
+                                      : null,
                                 ),
                               );
+                              if (mounted &&
+                                  _error == null &&
+                                  value != Enum$WebUIFlavor.CUSTOM) {
+                                await _install(switchedTo: value);
+                              }
                             },
                           )
                         : null,
@@ -479,7 +499,15 @@ class _WebInterfaceSectionState extends ConsumerState<WebInterfaceSection> {
                             ),
                       trailing: check?.updateAvailable == true && !downloading
                           ? TextButton(
-                              onPressed: enabled ? _install : null,
+                              onPressed: enabled
+                                  ? () => _install(
+                                      switchedTo:
+                                          _originalFlavor != null &&
+                                              _originalFlavor != _checkedFlavor
+                                          ? _checkedFlavor
+                                          : null,
+                                    )
+                                  : null,
                               child: Text(
                                 context.l10n.webInterfaceInstallUpdate,
                               ),
@@ -500,6 +528,7 @@ class _WebInterfaceSectionState extends ConsumerState<WebInterfaceSection> {
                                   _check = result;
                                   _installStarted = false;
                                   _status = null;
+                                  _switchedFlavor = null;
                                   _checkedFlavor = data?.webUIFlavor;
                                 });
                               }
