@@ -1,0 +1,184 @@
+// Copyright (c) 2026 Contributors to the Suwayomi project
+// SPDX-License-Identifier: MPL-2.0
+
+#include "dual_screen.h"
+
+#include <map>
+#include <string>
+
+namespace {
+constexpr char kChannel[] = "tsumiru/dual_screen";
+
+class DualScreen {
+ public:
+  DualScreen(GtkWindow* primary, FlBinaryMessenger* messenger)
+      : primary_(primary), display_(gtk_widget_get_display(GTK_WIDGET(primary))) {
+    g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
+    primary_channel_ = fl_method_channel_new(messenger, kChannel, FL_METHOD_CODEC(codec));
+    fl_method_channel_set_method_call_handler(primary_channel_, HandlePrimary, this, nullptr);
+    g_signal_connect(display_, "monitor-added", G_CALLBACK(MonitorsChanged), this);
+    g_signal_connect(display_, "monitor-removed", G_CALLBACK(MonitorsChanged), this);
+  }
+
+  ~DualScreen() {
+    g_signal_handlers_disconnect_by_data(display_, this);
+    fl_method_channel_set_method_call_handler(primary_channel_, nullptr, nullptr, nullptr);
+    if (companion_channel_) {
+      fl_method_channel_set_method_call_handler(companion_channel_, nullptr, nullptr, nullptr);
+    }
+    if (window_) {
+      gtk_widget_destroy(GTK_WIDGET(window_));
+      g_object_unref(window_);
+    }
+    g_clear_object(&companion_channel_);
+    g_clear_object(&primary_channel_);
+    for (auto& entry : states_) fl_value_unref(entry.second);
+  }
+
+ private:
+  GtkWindow* primary_;
+  GdkDisplay* display_;
+  GtkWindow* window_ = nullptr;
+  FlMethodChannel* primary_channel_ = nullptr;
+  FlMethodChannel* companion_channel_ = nullptr;
+  std::map<std::string, FlValue*> states_;
+  std::string mode_ = "library";
+  bool active_ = false;
+  bool ready_ = false;
+
+  int SecondaryMonitor() const {
+    GdkWindow* surface = gtk_widget_get_window(GTK_WIDGET(primary_));
+    GdkMonitor* primary_monitor =
+        surface ? gdk_display_get_monitor_at_window(display_, surface)
+                : gdk_display_get_primary_monitor(display_);
+    const int count = gdk_display_get_n_monitors(display_);
+    if (count < 2) return -1;
+    for (int i = 0; i < count; ++i) {
+      if (gdk_display_get_monitor(display_, i) != primary_monitor) return i;
+    }
+    return -1;
+  }
+
+  bool RefreshWindow() {
+    const int monitor = SecondaryMonitor();
+    if (!active_ || monitor < 0) {
+      if (window_) gtk_widget_hide(GTK_WIDGET(window_));
+      return false;
+    }
+    if (!window_) CreateWindow();
+    gtk_window_fullscreen_on_monitor(window_, gdk_display_get_default_screen(display_), monitor);
+    gtk_widget_show(GTK_WIDGET(window_));
+    return true;
+  }
+
+  void CreateWindow() {
+    window_ = GTK_WINDOW(gtk_window_new(GTK_WINDOW_TOPLEVEL));
+    g_object_ref_sink(window_);
+    gtk_window_set_title(window_, "Tsumiru — second display");
+    gtk_window_set_decorated(window_, FALSE);
+    gtk_window_set_focus_on_map(window_, FALSE);
+    g_signal_connect(window_, "delete-event", G_CALLBACK(CloseWindow), this);
+
+    g_autoptr(FlDartProject) project = fl_dart_project_new();
+    gchar command[] = "--dual-screen-companion";
+    gchar* arguments[] = {command, nullptr};
+    fl_dart_project_set_dart_entrypoint_arguments(project, arguments);
+    FlView* view = fl_view_new(project);
+    g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
+    companion_channel_ = fl_method_channel_new(
+        fl_engine_get_binary_messenger(fl_view_get_engine(view)),
+        kChannel, FL_METHOD_CODEC(codec));
+    fl_method_channel_set_method_call_handler(companion_channel_, HandleCompanion, this, nullptr);
+    gtk_container_add(GTK_CONTAINER(window_), GTK_WIDGET(view));
+    gtk_widget_show(GTK_WIDGET(view));
+  }
+
+  void SendMode() {
+    if (!ready_) return;
+    g_autoptr(FlValue) args = fl_value_new_map();
+    fl_value_set_string_take(args, "mode", fl_value_new_string(mode_.c_str()));
+    Send(companion_channel_, "setMode", args);
+  }
+
+  void SendAvailability(bool available) {
+    g_autoptr(FlValue) args = fl_value_new_map();
+    fl_value_set_string_take(args, "available", fl_value_new_bool(available));
+    Send(primary_channel_, "onDisplayAvailabilityChanged", args);
+  }
+
+  static void Send(FlMethodChannel* channel, const char* method, FlValue* args) {
+    fl_method_channel_invoke_method(channel, method, args, nullptr, nullptr, nullptr);
+  }
+
+  static void MonitorsChanged(GdkDisplay*, GdkMonitor*, DualScreen* self) {
+    self->SendAvailability(self->RefreshWindow());
+  }
+
+  static gboolean CloseWindow(GtkWidget*, GdkEvent*, DualScreen* self) {
+    self->active_ = false;
+    self->RefreshWindow();
+    self->SendAvailability(false);
+    return TRUE;
+  }
+
+  static void HandlePrimary(FlMethodChannel*, FlMethodCall* call, gpointer data) {
+    auto* self = static_cast<DualScreen*>(data);
+    const std::string method = fl_method_call_get_name(call);
+    FlValue* args = fl_method_call_get_args(call);
+    if (method == "isAvailable" || method == "activate") {
+      if (method == "activate") self->active_ = true;
+      g_autoptr(FlValue) available = fl_value_new_bool(
+          method == "activate" ? self->RefreshWindow() : self->SecondaryMonitor() >= 0);
+      fl_method_call_respond_success(call, available, nullptr);
+      return;
+    }
+    if (method == "deactivate") {
+      self->active_ = false;
+      self->RefreshWindow();
+    } else if (method == "setMode") {
+      self->mode_ = fl_value_get_string(fl_value_lookup_string(args, "mode"));
+      self->SendMode();
+    } else if (method == "updateState" || method == "updateWebtoonSplit" ||
+               method == "updateLibraryState" || method == "updateDetailsState") {
+      FlValue*& state = self->states_[method];
+      if (state) fl_value_unref(state);
+      state = fl_value_ref(args);
+      FlValue* activate_mode = fl_value_lookup_string(args, "activateMode");
+      if (activate_mode && fl_value_get_bool(activate_mode)) {
+        self->mode_ = method == "updateLibraryState" ? "library" : "details";
+      }
+      if (self->ready_) Send(self->companion_channel_, method.c_str(), args);
+      self->SendMode();
+    } else {
+      fl_method_call_respond_not_implemented(call, nullptr);
+      return;
+    }
+    fl_method_call_respond_success(call, nullptr, nullptr);
+  }
+
+  static void HandleCompanion(FlMethodChannel*, FlMethodCall* call, gpointer data) {
+    auto* self = static_cast<DualScreen*>(data);
+    const std::string method = fl_method_call_get_name(call);
+    if (method == "ready") {
+      self->ready_ = true;
+      for (const auto& entry : self->states_) {
+        Send(self->companion_channel_, entry.first.c_str(), entry.second);
+      }
+      self->SendMode();
+    } else if (method.rfind("on", 0) == 0) {
+      Send(self->primary_channel_, method.c_str(), fl_method_call_get_args(call));
+    } else {
+      fl_method_call_respond_not_implemented(call, nullptr);
+      return;
+    }
+    fl_method_call_respond_success(call, nullptr, nullptr);
+  }
+};
+}  // namespace
+
+void register_dual_screen(GtkWindow* primary, FlBinaryMessenger* messenger) {
+  if (g_strcmp0(g_getenv("TSUMIRU_LINUX_DUAL_SCREEN"), "1") != 0) return;
+  g_object_set_data_full(G_OBJECT(primary), "tsumiru-dual-screen",
+      new DualScreen(primary, messenger),
+      [](gpointer data) { delete static_cast<DualScreen*>(data); });
+}

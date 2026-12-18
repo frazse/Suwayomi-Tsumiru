@@ -38,6 +38,7 @@ import 'src/features/auth/data/basic_auth_migration.dart';
 import 'src/features/auth/data/custom_headers_store.dart';
 import 'src/features/auth/data/secure_credentials_provider.dart';
 import 'src/features/library/data/badge_preference_migration.dart';
+import 'src/features/manga_book/presentation/reader/guided/linux_companion.dart';
 import 'src/features/notifications/data/background/notification_background_entry.dart';
 import 'src/features/offline/data/account_storage_recovery_state.dart';
 import 'src/features/offline/data/background/background_download_controller_shim.dart';
@@ -61,8 +62,7 @@ import 'src/features/settings/presentation/server/widget/credential_popup/creden
 import 'src/features/settings/presentation/server/widget/credential_popup/login_credentials_popup.dart';
 import 'src/features/tracking/data/tracker_oauth.dart';
 import 'src/features/tracking/data/tracker_oauth_browser_stub.dart'
-    if (dart.library.js_interop)
-        'src/features/tracking/data/tracker_oauth_browser_web.dart';
+    if (dart.library.js_interop) 'src/features/tracking/data/tracker_oauth_browser_web.dart';
 import 'src/global_providers/global_providers.dart';
 import 'src/routes/router_config.dart';
 import 'src/tsumiru_app.dart';
@@ -99,7 +99,12 @@ class _TsumiruWidgetsBinding extends WidgetsFlutterBinding {
   }
 }
 
-void main() {
+void main(List<String> arguments) {
+  if (!kIsWeb && arguments.contains('--dual-screen-companion')) {
+    WidgetsFlutterBinding.ensureInitialized();
+    runApp(const LinuxDualScreenCompanion());
+    return;
+  }
   runZonedGuarded<Future<void>>(_startApp, _onFatalError);
 }
 
@@ -394,9 +399,7 @@ Future<void> _startApp() async {
         hostedProbeResult = result;
         final target = activeContainer;
         try {
-          target
-              .read(hostedWebProbeResultProvider.notifier)
-              .update(result);
+          target.read(hostedWebProbeResultProvider.notifier).update(result);
           if (hostedWeb) {
             await applyHostedSignInMode(target, result);
           }
@@ -610,11 +613,15 @@ void _onFatalError(Object error, StackTrace stack) {
 void _setupDeepLinkListener(ProviderContainer Function() currentContainer) {
   Future<void> handleUri(Uri uri) async {
     final container = currentContainer();
-    final current = container.read(authCredentialsStoreProvider.notifier).captureSession();
+    final current = container
+        .read(authCredentialsStoreProvider.notifier)
+        .captureSession();
     if (!current()) return;
     try {
       final toast = container.read(toastProvider);
-      final outcome = await container.read(trackerOAuthProvider).handleCallback(uri);
+      final outcome = await container
+          .read(trackerOAuthProvider)
+          .handleCallback(uri);
       if (!current()) return;
       final context = rootNavigatorKey.currentContext;
       if (context == null || !context.mounted) return;

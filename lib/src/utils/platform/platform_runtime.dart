@@ -33,15 +33,21 @@ bool? debugAndroidOverride;
 @visibleForTesting
 bool? debugMacOSOverride;
 
-bool get isMacOSRuntime =>
-    debugMacOSOverride ?? (!kIsWeb && Platform.isMacOS);
+bool get isMacOSRuntime => debugMacOSOverride ?? (!kIsWeb && Platform.isMacOS);
 
 /// Test override for Linux layout; null uses the real platform.
 @visibleForTesting
 bool? debugLinuxOverride;
 
 bool get isLinuxRuntime =>
-    debugLinuxOverride ?? (!kIsWeb && defaultTargetPlatform == TargetPlatform.linux);
+    debugLinuxOverride ??
+    (!kIsWeb && defaultTargetPlatform == TargetPlatform.linux);
 
 bool get isAndroidRuntime =>
     debugAndroidOverride ?? (!kIsWeb && Platform.isAndroid);
+
+/// Opt in to a fullscreen companion window on a second Linux output.
+bool get isLinuxDualScreenRuntime =>
+    !kIsWeb &&
+    Platform.isLinux &&
+    Platform.environment['TSUMIRU_LINUX_DUAL_SCREEN'] == '1';

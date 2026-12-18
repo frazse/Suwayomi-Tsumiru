@@ -33,8 +33,7 @@ void useWebtoonSplit({
   required VoidCallback onDragStart,
 }) {
   final service = DualScreenService.instance;
-  final supported =
-      enabled && !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+  final supported = enabled && service.isSupported;
   final displayed = useListenable(service.activePresentation).value;
   final readPage = useRef(pageAt)..value = pageAt;
   final readExtent = useRef(measuredExtent)..value = measuredExtent;

@@ -3,7 +3,6 @@ name: Linux ARM64 AppImage
 on:
   push:
     branches: [codex/linux-arm64-appimage]
-    paths: [.github/workflows/linux-arm64-appimage.yml]
   workflow_dispatch:
 
 permissions:

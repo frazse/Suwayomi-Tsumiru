@@ -9,6 +9,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../../../../../utils/platform/platform_runtime.dart';
 import '../../../domain/manga/manga_model.dart';
 import '../crop/border_crop.dart';
 import 'panel_detector.dart';
@@ -210,11 +211,7 @@ class DownloadBatchTracker {
     final overall = total > 0
         ? ((_completedCount + clampedChapter) / total).clamp(0.0, 1.0)
         : 0.0;
-    return (
-      completed: _completedCount,
-      total: total,
-      overallProgress: overall,
-    );
+    return (completed: _completedCount, total: total, overallProgress: overall);
   }
 }
 
@@ -334,13 +331,14 @@ class DualScreenService {
   Map<String, Object?>? _deferredLibraryPayload;
   Map<String, Object?>? _deferredDetailsPayload;
 
-  bool get _isAndroid =>
-      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+  bool get isSupported =>
+      (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) ||
+      isLinuxDualScreenRuntime;
 
   void attachCallbacks(DualScreenCallbacks callbacks) {
     _callbackStack.remove(callbacks);
     _callbackStack.add(callbacks);
-    if (!_isAndroid || _handlerInstalled) return;
+    if (!isSupported || _handlerInstalled) return;
     _handlerInstalled = true;
     _dualScreenChannel.setMethodCallHandler(_handleMethodCall);
   }
@@ -527,7 +525,7 @@ class DualScreenService {
   }
 
   Future<bool> isSecondaryDisplayAvailable() async {
-    if (!_isAndroid) return false;
+    if (!isSupported) return false;
     try {
       final result = await _dualScreenChannel.invokeMethod<bool>('isAvailable');
       return result ?? false;
@@ -537,7 +535,7 @@ class DualScreenService {
   }
 
   Future<bool> activate() async {
-    if (!_isAndroid) return false;
+    if (!isSupported) return false;
     try {
       final result = await _dualScreenChannel.invokeMethod<bool>('activate');
       final shown = result ?? false;
@@ -550,7 +548,7 @@ class DualScreenService {
   }
 
   Future<void> deactivate() async {
-    if (!_isAndroid) return;
+    if (!isSupported) return;
     activePresentation.value = false;
     try {
       await _dualScreenChannel.invokeMethod<void>('deactivate');
@@ -610,7 +608,7 @@ class DualScreenService {
   }
 
   Future<void> setMode(String mode) async {
-    if (!_isAndroid) return;
+    if (!isSupported) return;
     try {
       await _dualScreenChannel.invokeMethod<void>('setMode', {'mode': mode});
     } catch (_) {}
@@ -620,7 +618,7 @@ class DualScreenService {
     Map<String, Object?> payload, {
     required bool activateMode,
   }) async {
-    if (!_isAndroid) return;
+    if (!isSupported) return;
     try {
       await _dualScreenChannel.invokeMethod<void>('updateLibraryState', {
         ...payload,
@@ -645,7 +643,7 @@ class DualScreenService {
     required int textColorArgb,
     required int accentColorArgb,
   }) async {
-    if (!_isAndroid) return;
+    if (!isSupported) return;
     final payload = <String, Object?>{
       'totalManga': totalManga,
       'readTodayCount': readTodayCount,
@@ -675,7 +673,7 @@ class DualScreenService {
     Map<String, Object?> payload, {
     required bool activateMode,
   }) async {
-    if (!_isAndroid) return;
+    if (!isSupported) return;
     try {
       await _dualScreenChannel.invokeMethod<void>('updateDetailsState', {
         ...payload,
@@ -701,7 +699,7 @@ class DualScreenService {
     required int textColorArgb,
     required int accentColorArgb,
   }) async {
-    if (!_isAndroid) return;
+    if (!isSupported) return;
     final payload = <String, Object?>{
       'mangaId': mangaId,
       'mangaTitle': mangaTitle,
@@ -733,7 +731,7 @@ class DualScreenService {
     required List<({String path, ContentRect? crop})> pages,
     required int backgroundColor,
   }) async {
-    if (!_isAndroid) return;
+    if (!isSupported) return;
     try {
       await _dualScreenChannel.invokeMethod<void>('updateWebtoonSplit', {
         'fraction': fraction,
@@ -762,7 +760,7 @@ class DualScreenService {
     required int accentColorArgb,
     ContentRect? cropRect,
   }) async {
-    if (!_isAndroid) return;
+    if (!isSupported) return;
     try {
       await _dualScreenChannel.invokeMethod<void>('updateState', {
         'imagePath': imagePath,

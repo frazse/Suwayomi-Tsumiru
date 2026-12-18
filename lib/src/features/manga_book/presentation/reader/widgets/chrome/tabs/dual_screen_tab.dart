@@ -31,7 +31,7 @@ class DualScreenTab extends ConsumerWidget {
     return ListView(
       primary: false,
       children: [
-        if (!kIsWeb && isAndroidRuntime) ...[
+        if ((!kIsWeb && isAndroidRuntime) || isLinuxDualScreenRuntime) ...[
           CompactSwitchListTile(
             controlAffinity: ListTileControlAffinity.trailing,
             title: Text(context.l10n.dualScreenReader),

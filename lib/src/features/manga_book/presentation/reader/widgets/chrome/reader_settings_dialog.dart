@@ -190,7 +190,8 @@ class ReaderSettingsDialog extends HookConsumerWidget {
                 Tab(text: context.l10n.general),
                 Tab(text: context.l10n.customFilter),
                 Tab(
-                  text: !kIsWeb && isAndroidRuntime
+                  text:
+                      (!kIsWeb && isAndroidRuntime) || isLinuxDualScreenRuntime
                       ? context.l10n.dualScreenTab
                       : 'Guided',
                 ),

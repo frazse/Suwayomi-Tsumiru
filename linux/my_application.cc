@@ -2,6 +2,7 @@
 
 #include <flutter_linux/flutter_linux.h>
 
+#include "dual_screen.h"
 #include "flutter/generated_plugin_registrant.h"
 
 struct _MyApplication {
@@ -161,6 +162,7 @@ static void my_application_activate(GApplication* application) {
   gtk_container_add(GTK_CONTAINER(window), GTK_WIDGET(view));
 
   fl_register_plugins(FL_PLUGIN_REGISTRY(view));
+  register_dual_screen(window, fl_engine_get_binary_messenger(fl_view_get_engine(view)));
 
   g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
   FlMethodChannel* frame_channel = fl_method_channel_new(

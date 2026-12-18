@@ -269,6 +269,7 @@ class TallPageImage extends HookWidget {
     required this.placeholder,
     required this.onSize,
     required this.fallback,
+    this.visibleSourceRows,
   });
 
   final String cacheKey;
@@ -285,6 +286,9 @@ class TallPageImage extends HookWidget {
   final Widget placeholder;
   final ValueChanged<Size> onSize;
   final Widget fallback;
+
+  /// Source-space viewport for a companion driven by the primary scroll position.
+  final ({double start, double end})? visibleSourceRows;
 
   @override
   Widget build(BuildContext context) {
@@ -336,6 +340,12 @@ class TallPageImage extends HookWidget {
               height: width * source.heightAt(i) / source.size.width,
               child: _LazyStrip(
                 image: _StripImageProvider(source, i),
+                externallyVisible: visibleSourceRows == null
+                    ? null
+                    : (i + 2) * source.stripHeight >=
+                              visibleSourceRows!.start &&
+                          (i - 1) * source.stripHeight <=
+                              visibleSourceRows!.end,
                 onFrame: () {
                   if (!ready.value && context.mounted) ready.value = true;
                 },
@@ -357,10 +367,15 @@ class TallPageImage extends HookWidget {
 }
 
 class _LazyStrip extends StatefulWidget {
-  const _LazyStrip({required this.image, required this.onFrame});
+  const _LazyStrip({
+    required this.image,
+    required this.onFrame,
+    this.externallyVisible,
+  });
 
   final ImageProvider image;
   final VoidCallback onFrame;
+  final bool? externallyVisible;
 
   @override
   State<_LazyStrip> createState() => _LazyStripState();
@@ -383,8 +398,17 @@ class _LazyStripState extends State<_LazyStrip> {
     _schedule();
   }
 
+  @override
+  void didUpdateWidget(covariant _LazyStrip oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.externallyVisible == true &&
+        widget.externallyVisible == false) {
+      unawaited(oldWidget.image.evict());
+    }
+  }
+
   void _schedule() {
-    if (_scheduled) return;
+    if (widget.externallyVisible != null || _scheduled) return;
     _scheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _scheduled = false;
@@ -417,14 +441,18 @@ class _LazyStripState extends State<_LazyStrip> {
   @override
   void dispose() {
     _position?.removeListener(_schedule);
-    if (_nearViewport) unawaited(widget.image.evict());
+    if (widget.externallyVisible ?? _nearViewport) {
+      unawaited(widget.image.evict());
+    }
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     _schedule();
-    if (!_nearViewport) return const SizedBox.expand();
+    if (!(widget.externallyVisible ?? _nearViewport)) {
+      return const SizedBox.expand();
+    }
     return UpscaledPageImage(
       image: widget.image,
       fit: BoxFit.fill,
