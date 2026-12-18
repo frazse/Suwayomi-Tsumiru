@@ -80,6 +80,10 @@ static void window_frame_method_call(FlMethodChannel*,
   if (g_strcmp0(fl_method_call_get_name(method_call), "getState") == 0) {
     g_autoptr(FlValue) state = window_frame_state(GTK_WIDGET(user_data));
     fl_method_call_respond_success(method_call, state, nullptr);
+  } else if (g_strcmp0(fl_method_call_get_name(method_call),
+                      "placeDualScreenPrimary") == 0) {
+    place_dual_screen_primary(GTK_WINDOW(user_data));
+    fl_method_call_respond_success(method_call, nullptr, nullptr);
   } else {
     fl_method_call_respond_not_implemented(method_call, nullptr);
   }
@@ -148,6 +152,7 @@ static void my_application_activate(GApplication* application) {
     hints.min_height = 360;
     gtk_window_set_geometry_hints(window, NULL, &hints, GDK_HINT_MIN_SIZE);
   }
+  place_dual_screen_primary(window);
   gtk_widget_show(GTK_WIDGET(window));
 
   g_autoptr(FlDartProject) project = fl_dart_project_new();

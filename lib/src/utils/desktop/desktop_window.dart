@@ -70,6 +70,11 @@ Future<void> initDesktopWindow(SharedPreferences prefs) async {
       await windowManager.setSize(restoreSize);
     }
     await windowManager.setPreventClose(true);
+    if (isLinuxDualScreenRuntime) {
+      // window_manager resets fullscreen while preparing the desktop window.
+      await const MethodChannel('tsumiru/linux_window_frame')
+          .invokeMethod<void>('placeDualScreenPrimary');
+    }
     await initDesktopFullscreen();
     attachWindowGeometryListener(prefs);
     // Wait for Flutter's first frame before showing the window to avoid a blank startup.

@@ -10,6 +10,48 @@
 namespace {
 constexpr char kChannel[] = "tsumiru/dual_screen";
 
+struct Monitors {
+  int primary = -1;
+  int companion = -1;
+};
+
+bool DualScreenEnabled() {
+  return g_strcmp0(g_getenv("TSUMIRU_LINUX_DUAL_SCREEN"), "1") == 0;
+}
+
+Monitors SelectMonitors(GdkDisplay* display) {
+  const int count = gdk_display_get_n_monitors(display);
+  if (count < 2) return {};
+
+  int wide = -1;
+  int compact = -1;
+  int top = 0;
+  GdkRectangle top_geometry{};
+  GdkMonitor* preferred = gdk_display_get_primary_monitor(display);
+  for (int i = 0; i < count; ++i) {
+    GdkMonitor* monitor = gdk_display_get_monitor(display, i);
+    GdkRectangle geometry{};
+    gdk_monitor_get_geometry(monitor, &geometry);
+    if (i == 0 || geometry.y < top_geometry.y ||
+        (geometry.y == top_geometry.y && monitor == preferred)) {
+      top = i;
+      top_geometry = geometry;
+    }
+    const int short_side = MIN(geometry.width, geometry.height);
+    if (short_side > 0) {
+      const double ratio =
+          static_cast<double>(MAX(geometry.width, geometry.height)) / short_side;
+      if (std::abs(ratio - 1920.0 / 1080) < .03) wide = i;
+      if (std::abs(ratio - 1240.0 / 1080) < .03) compact = i;
+    }
+  }
+
+  // The Thor's panels can be arranged side by side or enumerated bottom first.
+  // Match their aspect ratios regardless of output rotation and scale.
+  if (count == 2 && wide >= 0 && compact >= 0) return {wide, compact};
+  return {top, top == 0 ? 1 : 0};
+}
+
 class DualScreen {
  public:
   DualScreen(GtkWindow* primary, FlBinaryMessenger* messenger)
@@ -47,47 +89,11 @@ class DualScreen {
   bool active_ = false;
   bool ready_ = false;
 
-  struct Monitors {
-    int primary = -1;
-    int companion = -1;
-  };
-
   int fullscreen_primary_ = -1;
   bool restore_windowed_ = false;
 
-  Monitors SelectMonitors() const {
-    const int count = gdk_display_get_n_monitors(display_);
-    if (count < 2) return {};
-
-    int wide = -1;
-    int compact = -1;
-    int top = 0;
-    GdkRectangle top_geometry{};
-    GdkMonitor* preferred = gdk_display_get_primary_monitor(display_);
-    for (int i = 0; i < count; ++i) {
-      GdkMonitor* monitor = gdk_display_get_monitor(display_, i);
-      GdkRectangle geometry{};
-      gdk_monitor_get_geometry(monitor, &geometry);
-      if (i == 0 || geometry.y < top_geometry.y ||
-          (geometry.y == top_geometry.y && monitor == preferred)) {
-        top = i;
-        top_geometry = geometry;
-      }
-      if (geometry.height > 0) {
-        const double ratio = static_cast<double>(geometry.width) / geometry.height;
-        if (std::abs(ratio - 1920.0 / 1080) < .03) wide = i;
-        if (std::abs(ratio - 1240.0 / 1080) < .03) compact = i;
-      }
-    }
-
-    // The Thor's panels can be arranged side by side or enumerated bottom first.
-    // Aspect ratios survive output scaling and identify the physical pair.
-    if (count == 2 && wide >= 0 && compact >= 0) return {wide, compact};
-    return {top, top == 0 ? 1 : 0};
-  }
-
   bool RefreshWindow() {
-    const auto monitors = SelectMonitors();
+    const auto monitors = SelectMonitors(display_);
     if (!active_ || monitors.companion < 0) {
       if (window_) gtk_widget_hide(GTK_WIDGET(window_));
       if (fullscreen_primary_ >= 0 && restore_windowed_) {
@@ -173,7 +179,7 @@ class DualScreen {
     if (method == "isAvailable" || method == "activate") {
       if (method == "activate") self->active_ = true;
       g_autoptr(FlValue) available = fl_value_new_bool(
-          method == "activate" ? self->RefreshWindow() : self->SelectMonitors().companion >= 0);
+          method == "activate" ? self->RefreshWindow() : SelectMonitors(self->display_).companion >= 0);
       fl_method_call_respond_success(call, available, nullptr);
       return;
     }
@@ -221,8 +227,18 @@ class DualScreen {
 };
 }  // namespace
 
+void place_dual_screen_primary(GtkWindow* primary) {
+  if (!DualScreenEnabled()) return;
+  const auto monitors = SelectMonitors(gtk_widget_get_display(GTK_WIDGET(primary)));
+  if (monitors.primary < 0) return;
+
+  // First-run screens can appear before Flutter activates the companion.
+  gtk_window_fullscreen_on_monitor(primary, gtk_window_get_screen(primary),
+                                  monitors.primary);
+}
+
 void register_dual_screen(GtkWindow* primary, FlBinaryMessenger* messenger) {
-  if (g_strcmp0(g_getenv("TSUMIRU_LINUX_DUAL_SCREEN"), "1") != 0) return;
+  if (!DualScreenEnabled()) return;
   g_object_set_data_full(G_OBJECT(primary), "tsumiru-dual-screen",
       new DualScreen(primary, messenger),
       [](gpointer data) { delete static_cast<DualScreen*>(data); });
