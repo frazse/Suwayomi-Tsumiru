@@ -3,6 +3,7 @@
 
 #include "dual_screen.h"
 
+#include <cmath>
 #include <map>
 #include <string>
 
@@ -46,27 +47,71 @@ class DualScreen {
   bool active_ = false;
   bool ready_ = false;
 
-  int SecondaryMonitor() const {
-    GdkWindow* surface = gtk_widget_get_window(GTK_WIDGET(primary_));
-    GdkMonitor* primary_monitor =
-        surface ? gdk_display_get_monitor_at_window(display_, surface)
-                : gdk_display_get_primary_monitor(display_);
+  struct Monitors {
+    int primary = -1;
+    int companion = -1;
+  };
+
+  int fullscreen_primary_ = -1;
+  bool restore_windowed_ = false;
+
+  Monitors SelectMonitors() const {
     const int count = gdk_display_get_n_monitors(display_);
-    if (count < 2) return -1;
+    if (count < 2) return {};
+
+    int wide = -1;
+    int compact = -1;
+    int top = 0;
+    GdkRectangle top_geometry{};
+    GdkMonitor* preferred = gdk_display_get_primary_monitor(display_);
     for (int i = 0; i < count; ++i) {
-      if (gdk_display_get_monitor(display_, i) != primary_monitor) return i;
+      GdkMonitor* monitor = gdk_display_get_monitor(display_, i);
+      GdkRectangle geometry{};
+      gdk_monitor_get_geometry(monitor, &geometry);
+      if (i == 0 || geometry.y < top_geometry.y ||
+          (geometry.y == top_geometry.y && monitor == preferred)) {
+        top = i;
+        top_geometry = geometry;
+      }
+      if (geometry.height > 0) {
+        const double ratio = static_cast<double>(geometry.width) / geometry.height;
+        if (std::abs(ratio - 1920.0 / 1080) < .03) wide = i;
+        if (std::abs(ratio - 1240.0 / 1080) < .03) compact = i;
+      }
     }
-    return -1;
+
+    // The Thor's panels can be arranged side by side or enumerated bottom first.
+    // Aspect ratios survive output scaling and identify the physical pair.
+    if (count == 2 && wide >= 0 && compact >= 0) return {wide, compact};
+    return {top, top == 0 ? 1 : 0};
   }
 
   bool RefreshWindow() {
-    const int monitor = SecondaryMonitor();
-    if (!active_ || monitor < 0) {
+    const auto monitors = SelectMonitors();
+    if (!active_ || monitors.companion < 0) {
       if (window_) gtk_widget_hide(GTK_WIDGET(window_));
+      if (fullscreen_primary_ >= 0 && restore_windowed_) {
+        gtk_window_unfullscreen(primary_);
+      }
+      fullscreen_primary_ = -1;
       return false;
     }
+
+    GdkScreen* screen = gdk_display_get_default_screen(display_);
+    if (fullscreen_primary_ < 0) {
+      GdkWindow* surface = gtk_widget_get_window(GTK_WIDGET(primary_));
+      restore_windowed_ = !surface ||
+          !(gdk_window_get_state(surface) & GDK_WINDOW_STATE_FULLSCREEN);
+    }
+    // Wayland clients cannot move ordinary windows to a chosen output.
+    // A monitor-specific fullscreen request works even if the compositor
+    // initially mapped the primary window on the companion's screen.
+    if (fullscreen_primary_ != monitors.primary) {
+      gtk_window_fullscreen_on_monitor(primary_, screen, monitors.primary);
+      fullscreen_primary_ = monitors.primary;
+    }
     if (!window_) CreateWindow();
-    gtk_window_fullscreen_on_monitor(window_, gdk_display_get_default_screen(display_), monitor);
+    gtk_window_fullscreen_on_monitor(window_, screen, monitors.companion);
     gtk_widget_show(GTK_WIDGET(window_));
     return true;
   }
@@ -128,7 +173,7 @@ class DualScreen {
     if (method == "isAvailable" || method == "activate") {
       if (method == "activate") self->active_ = true;
       g_autoptr(FlValue) available = fl_value_new_bool(
-          method == "activate" ? self->RefreshWindow() : self->SecondaryMonitor() >= 0);
+          method == "activate" ? self->RefreshWindow() : self->SelectMonitors().companion >= 0);
       fl_method_call_respond_success(call, available, nullptr);
       return;
     }
