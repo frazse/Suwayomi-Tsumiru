@@ -54,7 +54,7 @@ jobs:
           cp "flatpak/$desktop_id.desktop" "$appdir/"
           cp assets/icons/launcher/tsumiru_icon_desktop.png "$appdir/$desktop_id.png"
           ln -s "$desktop_id.png" "$appdir/.DirIcon"
-          ln -s tsumiru "$appdir/AppRun"
+          install -m 755 linux/AppRun "$appdir/AppRun"
           test -f "$appdir/lib/libtsumiru_avif.so"
           find "$appdir/lib" -name 'libavif.so.*' -print -quit | grep -q .
           find "$appdir/lib" -name 'libsqlite3*.so' -print -quit | grep -q .

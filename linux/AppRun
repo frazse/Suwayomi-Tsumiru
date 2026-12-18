@@ -1,0 +1,4 @@
+#!/bin/sh
+
+export TSUMIRU_LINUX_DUAL_SCREEN="${TSUMIRU_LINUX_DUAL_SCREEN-1}"
+exec "${APPDIR:-$(dirname "$0")}/tsumiru" "$@"
