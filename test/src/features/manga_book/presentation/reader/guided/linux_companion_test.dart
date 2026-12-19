@@ -34,10 +34,34 @@ void main() {
       'recentItems': [
         {'mangaId': 4, 'chapterId': 15, 'mangaTitle': 'A series'},
       ],
+      'freshUpdates': [
+        {'mangaId': 5, 'mangaTitle': 'A fresh series'},
+      ],
     });
     await tester.tap(find.text('A series'));
     expect(outgoing.last.method, 'onOpenChapter');
     expect(outgoing.last.arguments, {'mangaId': 4, 'chapterId': 15});
+
+    await tester.tap(find.text('Fresh updates'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('A fresh series'));
+    expect(outgoing.last.method, 'onOpenManga');
+    expect(outgoing.last.arguments, {'mangaId': 5});
+
+    await receive('updateLibraryState', {
+      'spotlight': {'mangaId': 5, 'title': 'A fresh series'},
+      'catchUpContext': {
+        'newChapterIds': [20],
+        'chapters': [
+          {'id': 20, 'name': 'New chapter'},
+        ],
+      },
+    });
+    expect(find.text('Up-next chapters'), findsOneWidget);
+    expect(find.text('New'), findsOneWidget);
+    await tester.tap(find.text('New chapter'));
+    expect(outgoing.last.method, 'onOpenChapter');
+    expect(outgoing.last.arguments, {'mangaId': 5, 'chapterId': 20});
 
     await receive('updateDetailsState', {
       'mangaId': 4,
@@ -45,6 +69,7 @@ void main() {
       'filterMode': 'all',
       'chapters': [
         {'id': 15, 'name': 'Chapter one'},
+        {'id': 16, 'name': 'Chapter two'},
       ],
     });
     await receive('setMode', {'mode': 'details'});
@@ -53,12 +78,42 @@ void main() {
     expect(outgoing.last.method, 'onDetailsFilterChanged');
     expect(outgoing.last.arguments, {'filterMode': 'unread'});
 
+    await tester.longPress(find.text('Chapter one'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Select all'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Selected chapter actions'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Mark read'));
+    await tester.pumpAndSettle();
+    expect(outgoing.last.method, 'onDetailsChapterAction');
+    expect(outgoing.last.arguments, {
+      'mangaId': 4,
+      'action': 'markRead',
+      'chapterIds': [15, 16],
+    });
+
     await receive('updateState', {'pageIndex': 2, 'pageCount': 10});
     await receive('setMode', {'mode': 'reader'});
     expect(find.text('3 / 10'), findsOneWidget);
-    await tester.tap(find.text('Next'));
+    await tester.tapAt(const Offset(600, 300));
     expect(outgoing.last.method, 'onNavigate');
     expect(outgoing.last.arguments, {'direction': 'next'});
+
+    await tester.dragFrom(const Offset(450, 300), const Offset(170, 0));
+    expect(outgoing.last.arguments, {'direction': 'previous'});
+    await tester.tap(find.byTooltip('Dim bottom screen'));
+    await tester.pump();
+    await tester.tap(find.byTooltip('Black out bottom screen'));
+    await tester.pump();
+    expect(find.text('3 / 10'), findsNothing);
+    final callsBeforeWake = outgoing.length;
+    await tester.tapAt(const Offset(600, 300));
+    await tester.pump();
+    expect(outgoing, hasLength(callsBeforeWake + 1));
+    expect(outgoing.last.method, 'setReaderDimmed');
+    expect(outgoing.last.arguments, false);
+    expect(find.text('3 / 10'), findsOneWidget);
 
     await receive('setMode', {'mode': 'webtoonSplit'});
     await tester.dragFrom(const Offset(400, 350), const Offset(0, -180));

@@ -127,6 +127,7 @@ class DualScreen {
     g_object_ref_sink(window_);
     gtk_window_set_title(window_, "Tsumiru — second display");
     gtk_window_set_decorated(window_, FALSE);
+    gtk_window_set_accept_focus(window_, FALSE);
     gtk_window_set_focus_on_map(window_, FALSE);
     g_signal_connect(window_, "delete-event", G_CALLBACK(CloseWindow), this);
 
@@ -207,6 +208,11 @@ class DualScreen {
     fl_method_call_respond_success(call, nullptr, nullptr);
   }
 
+  static gchar* ReaderDimPreferencePath() {
+    return g_build_filename(g_get_user_config_dir(), APPLICATION_ID,
+                            "bottom-reader-dimmed", nullptr);
+  }
+
   static void HandleCompanion(FlMethodChannel*, FlMethodCall* call, gpointer data) {
     auto* self = static_cast<DualScreen*>(data);
     const std::string method = fl_method_call_get_name(call);
@@ -216,6 +222,24 @@ class DualScreen {
         Send(self->companion_channel_, entry.first.c_str(), entry.second);
       }
       self->SendMode();
+    } else if (method == "getReaderDimmed") {
+      g_autofree gchar* path = ReaderDimPreferencePath();
+      g_autofree gchar* contents = nullptr;
+      const bool dimmed = g_file_get_contents(path, &contents, nullptr, nullptr) &&
+                          g_strcmp0(contents, "1") == 0;
+      g_autoptr(FlValue) result = fl_value_new_bool(dimmed);
+      fl_method_call_respond_success(call, result, nullptr);
+      return;
+    } else if (method == "setReaderDimmed") {
+      FlValue* args = fl_method_call_get_args(call);
+      if (fl_value_get_type(args) == FL_VALUE_TYPE_BOOL) {
+        g_autofree gchar* path = ReaderDimPreferencePath();
+        g_autofree gchar* directory = g_path_get_dirname(path);
+        if (g_mkdir_with_parents(directory, 0700) == 0) {
+          g_file_set_contents(path, fl_value_get_bool(args) ? "1" : "0", 1,
+                              nullptr);
+        }
+      }
     } else if (method.rfind("on", 0) == 0) {
       Send(self->primary_channel_, method.c_str(), fl_method_call_get_args(call));
     } else {
