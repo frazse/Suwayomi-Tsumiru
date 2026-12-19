@@ -87,6 +87,11 @@ add_executable(${BINARY_NAME}
 apply_standard_settings(${BINARY_NAME})
 
 # Add dependency libraries. Add any application-specific dependencies here.
+# Resolve plugin C++ exception unwinding through libgcc before Flutter's
+# exported unwinder. Otherwise a Secret Service failure can abort the process
+# before the secure-storage plugin reaches its exception handler.
+target_link_libraries(${BINARY_NAME} PRIVATE
+  "-Wl,--push-state,--no-as-needed" gcc_s "-Wl,--pop-state")
 target_link_libraries(${BINARY_NAME} PRIVATE flutter)
 target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::GTK)
 
