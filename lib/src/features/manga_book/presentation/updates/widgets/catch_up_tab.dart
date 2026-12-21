@@ -150,7 +150,7 @@ class _CatchUpTabState extends ConsumerState<CatchUpTab>
           _isTabActive(context) &&
           _focusedCatchUpMangaId == first.id &&
           DualScreenService.instance.updatesCatchUpSelected.value) {
-        DualScreenService.instance.reportFocusedManga(first);
+        DualScreenService.instance.reportCatchUpFocusedManga(first);
       }
     });
     if (_shouldHoldFocusRing) {
@@ -209,10 +209,11 @@ class _CatchUpTabState extends ConsumerState<CatchUpTab>
 
   void _rememberCatchUpInteraction(MangaDto manga) {
     _focusedCatchUpMangaId = manga.id;
-    DualScreenService.instance.reportFocusedManga(manga);
+    DualScreenService.instance.reportCatchUpFocusedManga(manga);
   }
 
-  void _onTileFocusChanged(int mangaId, bool nonPointerFocused) {
+  void _onTileFocusChanged(MangaDto manga, bool nonPointerFocused) {
+    final mangaId = manga.id;
     if (nonPointerFocused) {
       if (_pendingFocusMangaId != null &&
           _pendingFocusMangaId != mangaId &&
@@ -221,6 +222,7 @@ class _CatchUpTabState extends ConsumerState<CatchUpTab>
       }
       _hasNonPointerFocusIntent = true;
       _focusedCatchUpMangaId = mangaId;
+      DualScreenService.instance.reportCatchUpFocusedManga(manga);
       if (_pendingFocusMangaId == mangaId) {
         _pendingFocusMangaId = null;
         _pendingFocusRetries = 0;
@@ -288,7 +290,7 @@ class _CatchUpTabState extends ConsumerState<CatchUpTab>
       final reported = nextTarget?.manga;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        DualScreenService.instance.reportFocusedManga(reported);
+        DualScreenService.instance.reportCatchUpFocusedManga(reported);
       });
     } else if (previousFocusedId != null &&
         nextIds.contains(previousFocusedId)) {
@@ -318,7 +320,7 @@ class _CatchUpTabState extends ConsumerState<CatchUpTab>
           if (!mounted) return;
           if (DualScreenService.instance.focusedManga.value?.id ==
               previousFocusedId) {
-            DualScreenService.instance.reportFocusedManga(updated.manga);
+            DualScreenService.instance.reportCatchUpFocusedManga(updated.manga);
           }
         });
       }
@@ -628,7 +630,7 @@ class _CatchUpTabState extends ConsumerState<CatchUpTab>
             ),
             focusNode: _focusNodeFor(manga.id),
             onNonPointerFocusChange: (focused) =>
-                _onTileFocusChanged(manga.id, focused),
+                _onTileFocusChanged(manga, focused),
             manga: manga,
             badgeCountOverride: badgeCount > 0 ? badgeCount : null,
             subtitle: subtitle,

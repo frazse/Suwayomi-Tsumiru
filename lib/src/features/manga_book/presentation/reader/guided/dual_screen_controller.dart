@@ -317,6 +317,21 @@ class DualScreenService {
   /// Tracks whether the Updates screen currently has its Catch-up sub-tab selected.
   final ValueNotifier<bool> updatesCatchUpSelected = ValueNotifier<bool>(false);
 
+  final ValueNotifier<MangaDto?> catchUpFocusedManga = ValueNotifier(null);
+
+  void setUpdatesCatchUpSelected(bool selected) {
+    if (updatesCatchUpSelected.value == selected) return;
+    if (!selected) catchUpFocusedManga.value = null;
+    updatesCatchUpSelected.value = selected;
+  }
+
+  void reportCatchUpFocusedManga(MangaDto? manga) {
+    if (catchUpFocusedManga.value != manga) {
+      catchUpFocusedManga.value = manga;
+    }
+    reportFocusedManga(manga);
+  }
+
   void reportFocusedManga(MangaDto? manga) {
     if (focusedManga.value?.id == manga?.id &&
         focusedManga.value?.user.unreadCount == manga?.user.unreadCount) {

@@ -12,6 +12,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../../../../../utils/desktop/desktop_fullscreen.dart';
+import '../../../../../../utils/desktop/gamescope_viewport.dart';
 import '../../../../../../utils/extensions/custom_extensions.dart';
 import '../../../../../../utils/launch_url_in_web.dart';
 import '../../../../../../utils/misc/toast/toast.dart';
@@ -96,7 +97,7 @@ class ReaderTopBar extends ConsumerWidget {
               chapterId: chapter.id,
               fallbackIsBookmarked: chapter.user.isBookmarked,
             ),
-            if (isDesktopPlatform)
+            if (isDesktopPlatform && !hasArmadaGamescopeSession)
               ValueListenableBuilder<bool>(
                 valueListenable: desktopFullscreenNotifier,
                 builder: (context, isFullScreen, _) => IconButton(

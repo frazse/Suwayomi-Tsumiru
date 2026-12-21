@@ -11,6 +11,7 @@ import 'package:window_manager/window_manager.dart';
 import '../../constants/app_constants.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../utils/desktop/desktop_fullscreen.dart';
+import '../../utils/desktop/gamescope_viewport.dart';
 import '../../utils/desktop/linux_button_layout.dart';
 import '../../utils/platform/platform_runtime.dart';
 import '../tsumiru_logo.dart';
@@ -62,6 +63,7 @@ class DesktopExitFullscreenButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (hasArmadaGamescopeSession) return const SizedBox.shrink();
     final label = AppLocalizations.of(context)?.exitFullscreen;
     final hasOverlay = Overlay.maybeOf(context) != null;
     final button = IconButton(

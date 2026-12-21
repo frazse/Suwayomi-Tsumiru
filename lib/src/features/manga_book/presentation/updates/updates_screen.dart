@@ -1116,15 +1116,24 @@ class UpdatesScreen extends HookConsumerWidget {
     final isCatchUpTab = tabController.index == 1;
     final isAutoReadTab = tabController.index == 2;
     useEffect(() {
-      DualScreenService.instance.updatesCatchUpSelected.value = isCatchUpTab;
-      return null;
-    }, [isCatchUpTab]);
-    useEffect(
-      () => () {
-        DualScreenService.instance.updatesCatchUpSelected.value = false;
-      },
-      const [],
-    );
+      final service = DualScreenService.instance;
+      void publishSelection() {
+        service.setUpdatesCatchUpSelected(tabController.index == 1);
+      }
+
+      // Tab changes are input events. Defer the initial notification so the
+      // sibling companion bridge is never dirtied during this widget's build.
+      tabController.addListener(publishSelection);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (context.mounted) publishSelection();
+      });
+      return () {
+        tabController.removeListener(publishSelection);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!context.mounted) service.setUpdatesCatchUpSelected(false);
+        });
+      };
+    }, [tabController]);
     final caughtUpCount =
         ref.watch(catchUpSectionsProvider).value?.caughtUpNewReleases.length ??
         0;

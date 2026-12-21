@@ -14,6 +14,13 @@
 
 namespace {
 
+bool IsArmadaGameMode() {
+  const gchar* runtime = g_getenv("XDG_RUNTIME_DIR");
+  if (!runtime) return false;
+  g_autofree gchar* socket = g_build_filename(runtime, "gamescope-primary", nullptr);
+  return g_file_test(socket, G_FILE_TEST_EXISTS);
+}
+
 class Gamepad {
  public:
   Gamepad(GtkWindow* window, FlBinaryMessenger* messenger) : window_(window) {
@@ -33,6 +40,9 @@ class Gamepad {
 
  private:
   GtkWindow* window_;
+  const bool armada_game_mode_ = IsArmadaGameMode();
+  bool had_focused_input_ = false;
+  bool active_ = false;
   FlMethodChannel* channel_;
   guint timer_;
   int fd_ = -1;
@@ -112,6 +122,7 @@ class Gamepad {
   }
 
   void SendButton(const char* name) {
+    had_focused_input_ |= active_;
     g_autoptr(FlValue) args = fl_value_new_string(name);
     fl_method_channel_invoke_method(channel_, "key", args, nullptr, nullptr,
                                     nullptr);
@@ -157,6 +168,7 @@ class Gamepad {
     const double dx = Axis(ABS_RX);
     const double dy = Axis(ABS_RY);
     if (std::abs(dx) > .2 || std::abs(dy) > .2) {
+      had_focused_input_ |= active_;
       g_autoptr(FlValue) args = fl_value_new_map();
       fl_value_set_string_take(args, "dx", fl_value_new_float(std::abs(dx) > .2 ? dx : 0));
       fl_value_set_string_take(args, "dy", fl_value_new_float(std::abs(dy) > .2 ? dy : 0));
@@ -174,7 +186,16 @@ class Gamepad {
     }
     if (self->fd_ < 0) return G_SOURCE_CONTINUE;
 
-    const bool focused = gtk_window_is_active(self->window_);
+    self->active_ = gtk_window_is_active(self->window_);
+    GtkWidget* widget = GTK_WIDGET(self->window_);
+    GdkWindow* surface = gtk_widget_get_window(widget);
+    // Gamescope may delay GTK activation until the first input. Accept input
+    // on the initially visible game window, then honor normal focus changes.
+    const bool startup = self->armada_game_mode_ && !self->had_focused_input_ &&
+                         gtk_widget_get_mapped(widget) && surface &&
+                         !(gdk_window_get_state(surface) &
+                           (GDK_WINDOW_STATE_ICONIFIED | GDK_WINDOW_STATE_WITHDRAWN));
+    const bool focused = self->active_ || startup;
     input_event events[32];
     ssize_t count = read(self->fd_, events, sizeof(events));
     if (count == 0 || (count < 0 && errno != EAGAIN && errno != EINTR)) {

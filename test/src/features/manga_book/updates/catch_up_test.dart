@@ -724,9 +724,9 @@ void main() {
 
         // A series highlighted in Library also exists in Catch-up.
         DualScreenService.instance.reportFocusedManga(m2);
-        DualScreenService.instance.updatesCatchUpSelected.value = true;
+        DualScreenService.instance.setUpdatesCatchUpSelected(true);
         addTearDown(() {
-          DualScreenService.instance.updatesCatchUpSelected.value = false;
+          DualScreenService.instance.setUpdatesCatchUpSelected(false);
         });
         final libraryNotifier = ValueNotifier<List<MangaDto>>([m1, m2, m3]);
 
@@ -759,6 +759,10 @@ void main() {
 
         expect(focusNodeForKey('caught-101').hasPrimaryFocus, isTrue);
         expect(DualScreenService.instance.focusedManga.value?.id, 101);
+
+        expect(DualScreenService.instance.catchUpFocusedManga.value?.id, 101);
+        DualScreenService.instance.reportFocusedManga(m2);
+        expect(DualScreenService.instance.catchUpFocusedManga.value?.id, 101);
 
         // Focus the middle card (Second Catchup) via its FocusNode (keyboard/gamepad focus).
         focusNodeForKey('caught-102').requestFocus();

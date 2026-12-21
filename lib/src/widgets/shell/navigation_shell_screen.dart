@@ -606,8 +606,11 @@ class _DualScreenLibraryBridge extends HookConsumerWidget {
     final dualScreenShowing = useValueListenable(
       DualScreenService.instance.activePresentation,
     );
-    final focusedManga = useValueListenable(
+    final libraryFocusedManga = useValueListenable(
       DualScreenService.instance.focusedManga,
+    );
+    final catchUpFocusedManga = useValueListenable(
+      DualScreenService.instance.catchUpFocusedManga,
     );
     final updatesCatchUpSelected = useValueListenable(
       DualScreenService.instance.updatesCatchUpSelected,
@@ -641,7 +644,7 @@ class _DualScreenLibraryBridge extends HookConsumerWidget {
               .firstOrNull;
           if (DualScreenService.instance.updatesCatchUpSelected.value &&
               libraryManga != null) {
-            DualScreenService.instance.reportFocusedManga(libraryManga);
+            DualScreenService.instance.reportCatchUpFocusedManga(libraryManga);
           }
           // If the tapped recent chapter was already completed, prefer the
           // series's first unread chapter when already known in memory.
@@ -683,7 +686,7 @@ class _DualScreenLibraryBridge extends HookConsumerWidget {
                 ?.where((m) => m.id == mangaId)
                 .firstOrNull;
             if (libraryManga != null) {
-              DualScreenService.instance.reportFocusedManga(libraryManga);
+              DualScreenService.instance.reportCatchUpFocusedManga(libraryManga);
             }
           }
           final location = MangaRoute(mangaId: mangaId).location;
@@ -719,6 +722,7 @@ class _DualScreenLibraryBridge extends HookConsumerWidget {
     final active = dualScreenEnabled && dualScreenShowing;
     final inCatchUpMode =
         active && isUpdatesBranchActive && updatesCatchUpSelected;
+    final focusedManga = inCatchUpMode ? catchUpFocusedManga : libraryFocusedManga;
     final libraryMangas = active
         ? ref.watch(libraryMangaListProvider).value
         : null;
