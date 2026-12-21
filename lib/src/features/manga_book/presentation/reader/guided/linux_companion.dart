@@ -144,7 +144,7 @@ class _LinuxDualScreenCompanionState extends State<LinuxDualScreenCompanion> {
     );
     return MaterialApp(
       debugShowCheckedModeBanner: false,
-      builder: (_, child) => GamescopeViewport(child: child!),
+      builder: (_, child) => GamescopeViewport(companion: true, child: child!),
       theme: ThemeData(
         colorScheme: scheme.copyWith(
           surface: _color(data['surfaceColor'], scheme.surface),

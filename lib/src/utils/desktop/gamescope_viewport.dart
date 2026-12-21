@@ -16,27 +16,34 @@ bool get hasArmadaGamescopeSession {
           FileSystemEntityType.unixDomainSock;
 }
 
-final double _gamescopeScale = _readScale();
+final bool _inGamescope = hasArmadaGamescopeSession;
+final double _mainScale = _readMainScale();
 
-double _readScale() {
-  if (!hasArmadaGamescopeSession) return 1;
+double _readMainScale() {
   final scale = double.tryParse(
     Platform.environment['TSUMIRU_GAMESCOPE_SCALE'] ?? '',
   );
-  return scale != null && scale.isFinite ? scale.clamp(1.0, 2.0) : 2;
+  return scale != null && scale.isFinite ? scale.clamp(1.0, 2.0) : 1.5;
 }
 
 /// Lays out the app at handheld UI sizes, then paints directly into its
 /// existing native-resolution surface. The compositor still controls output size.
 class GamescopeViewport extends StatelessWidget {
-  const GamescopeViewport({super.key, required this.child, this.scale});
+  const GamescopeViewport({
+    super.key,
+    required this.child,
+    this.companion = false,
+    this.scale,
+  });
   final Widget child;
+  final bool companion;
   @visibleForTesting
   final double? scale;
 
   @override
   Widget build(BuildContext context) {
-    final factor = scale ?? _gamescopeScale;
+    final factor =
+        scale ?? (_inGamescope ? (companion ? 2.0 : _mainScale) : 1.0);
     if (factor == 1) return child;
     final media = MediaQuery.of(context);
     return LayoutBuilder(

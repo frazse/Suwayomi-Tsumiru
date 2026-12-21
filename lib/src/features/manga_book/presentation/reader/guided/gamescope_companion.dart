@@ -178,8 +178,6 @@ class _GamescopeSession {
     final companionEnv = {
       'TSUMIRU_GAMESCOPE_COMPANION_SOCKET': address.address,
       'TSUMIRU_LINUX_DUAL_SCREEN': '1',
-      'TSUMIRU_GAMESCOPE_SCALE':
-          ?Platform.environment['TSUMIRU_GAMESCOPE_SCALE'],
     };
     final companionArgs = [
       Platform.resolvedExecutable,
