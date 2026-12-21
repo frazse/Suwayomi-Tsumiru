@@ -53,12 +53,13 @@ void main() {
       'catchUpContext': {
         'newChapterIds': [20],
         'chapters': [
-          {'id': 20, 'name': 'New chapter'},
+          {'id': 20, 'name': 'New chapter', 'isCurrent': true},
         ],
       },
     });
-    expect(find.text('Up-next chapters'), findsOneWidget);
-    expect(find.text('New'), findsOneWidget);
+    expect(find.text('UP-NEXT CHAPTERS (1)'), findsOneWidget);
+    expect(find.text('NEW'), findsOneWidget);
+    expect(find.text('Up next'), findsOneWidget);
     await tester.tap(find.text('New chapter'));
     expect(outgoing.last.method, 'onOpenChapter');
     expect(outgoing.last.arguments, {'mangaId': 5, 'chapterId': 20});

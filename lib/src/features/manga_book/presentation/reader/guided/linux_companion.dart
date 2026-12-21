@@ -15,6 +15,7 @@ import '../../../../../utils/desktop/gamescope_viewport.dart';
 import '../widgets/reader_mode/infinity_continuous/tall_page_image.dart';
 import 'gamescope_companion.dart';
 
+part 'linux_companion_catch_up.dart';
 part 'linux_companion_chapters.dart';
 part 'linux_companion_library.dart';
 part 'linux_companion_reader.dart';
