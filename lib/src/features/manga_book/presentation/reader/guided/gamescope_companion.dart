@@ -8,7 +8,6 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
-const _primaryDisplay = 'gamescope-primary';
 const _secondaryDisplay = 'gamescope-secondary';
 
 bool _hasDisplay(String name) {
@@ -17,8 +16,6 @@ bool _hasDisplay(String name) {
       FileSystemEntity.typeSync(p.join(runtime, name)) ==
           FileSystemEntityType.unixDomainSock;
 }
-
-bool get hasArmadaGamescopeSession => _hasDisplay(_primaryDisplay);
 
 Stream<MethodCall> _messages(Socket socket) =>
     utf8.decoder.bind(socket).transform(const LineSplitter()).map((line) {
@@ -181,6 +178,8 @@ class _GamescopeSession {
     final companionEnv = {
       'TSUMIRU_GAMESCOPE_COMPANION_SOCKET': address.address,
       'TSUMIRU_LINUX_DUAL_SCREEN': '1',
+      'TSUMIRU_GAMESCOPE_SCALE':
+          ?Platform.environment['TSUMIRU_GAMESCOPE_SCALE'],
     };
     final companionArgs = [
       Platform.resolvedExecutable,

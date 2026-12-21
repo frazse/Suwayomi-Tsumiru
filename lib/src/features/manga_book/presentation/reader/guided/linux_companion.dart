@@ -11,6 +11,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../../utils/avif/avif_file_image_io.dart';
+import '../../../../../utils/desktop/gamescope_viewport.dart';
 import '../widgets/reader_mode/infinity_continuous/tall_page_image.dart';
 import 'gamescope_companion.dart';
 
@@ -143,6 +144,7 @@ class _LinuxDualScreenCompanionState extends State<LinuxDualScreenCompanion> {
     );
     return MaterialApp(
       debugShowCheckedModeBanner: false,
+      builder: (_, child) => GamescopeViewport(child: child!),
       theme: ThemeData(
         colorScheme: scheme.copyWith(
           surface: _color(data['surfaceColor'], scheme.surface),

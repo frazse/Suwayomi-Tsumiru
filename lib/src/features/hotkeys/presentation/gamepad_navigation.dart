@@ -5,6 +5,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
@@ -372,6 +373,7 @@ class _GamepadNavigationHostState extends ConsumerState<GamepadNavigationHost> {
   late final GamepadNavigationRegistry _registry;
   bool _controllerNavigationActive = false;
   bool _focusRecoveryScheduled = false;
+  final _gamepadClock = Stopwatch()..start();
 
   @override
   void initState() {
@@ -381,7 +383,9 @@ class _GamepadNavigationHostState extends ConsumerState<GamepadNavigationHost> {
     FocusManager.instance.addHighlightModeListener(_onHighlightModeChanged);
     HardwareKeyboard.instance.addHandler(_onHardwareKeyEvent);
     FocusManager.instance.addEarlyKeyEventHandler(_onEarlyKeyEvent);
-    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+    if (!kIsWeb &&
+        (defaultTargetPlatform == TargetPlatform.android ||
+            defaultTargetPlatform == TargetPlatform.linux)) {
       _gamepadChannel.setMethodCallHandler(_onGamepadMethodCall);
       unawaited(_detectConnectedGamepad());
     }
@@ -414,7 +418,9 @@ class _GamepadNavigationHostState extends ConsumerState<GamepadNavigationHost> {
     FocusManager.instance.removeHighlightModeListener(_onHighlightModeChanged);
     HardwareKeyboard.instance.removeHandler(_onHardwareKeyEvent);
     FocusManager.instance.removeEarlyKeyEventHandler(_onEarlyKeyEvent);
-    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+    if (!kIsWeb &&
+        (defaultTargetPlatform == TargetPlatform.android ||
+            defaultTargetPlatform == TargetPlatform.linux)) {
       _gamepadChannel.setMethodCallHandler(null);
     }
     super.dispose();
@@ -779,6 +785,14 @@ class _GamepadNavigationHostState extends ConsumerState<GamepadNavigationHost> {
   }
 
   Future<dynamic> _onGamepadMethodCall(MethodCall call) async {
+    if (call.method == 'connected' && call.arguments is bool && mounted) {
+      ref
+          .read(gamepadDetectedProvider.notifier)
+          .setDetected(call.arguments as bool);
+    }
+    if (call.method == 'key' && mounted) {
+      _dispatchLinuxGamepadKey(call.arguments);
+    }
     if (call.method == 'rightStick') {
       final args = call.arguments as Map?;
       if (args == null) return null;
@@ -789,6 +803,66 @@ class _GamepadNavigationHostState extends ConsumerState<GamepadNavigationHost> {
     return null;
   }
 
+  void _dispatchLinuxGamepadKey(Object? name) {
+    final (physical, logical) = switch (name) {
+      'a' => (PhysicalKeyboardKey.gameButtonA, LogicalKeyboardKey.gameButtonA),
+      'b' => (PhysicalKeyboardKey.gameButtonB, LogicalKeyboardKey.gameButtonB),
+      'x' => (PhysicalKeyboardKey.gameButtonX, LogicalKeyboardKey.gameButtonX),
+      'y' => (PhysicalKeyboardKey.gameButtonY, LogicalKeyboardKey.gameButtonY),
+      'left1' => (
+        PhysicalKeyboardKey.gameButtonLeft1,
+        LogicalKeyboardKey.gameButtonLeft1,
+      ),
+      'right1' => (
+        PhysicalKeyboardKey.gameButtonRight1,
+        LogicalKeyboardKey.gameButtonRight1,
+      ),
+      'left2' => (
+        PhysicalKeyboardKey.gameButtonLeft2,
+        LogicalKeyboardKey.gameButtonLeft2,
+      ),
+      'right2' => (
+        PhysicalKeyboardKey.gameButtonRight2,
+        LogicalKeyboardKey.gameButtonRight2,
+      ),
+      'select' => (
+        PhysicalKeyboardKey.gameButtonSelect,
+        LogicalKeyboardKey.gameButtonSelect,
+      ),
+      'start' => (
+        PhysicalKeyboardKey.gameButtonStart,
+        LogicalKeyboardKey.gameButtonStart,
+      ),
+      // Use distinct HID gamepad keys so a physical keyboard arrow may be held
+      // while the controller runs its own directional repeat.
+      'left' => (PhysicalKeyboardKey.gameButton1, LogicalKeyboardKey.arrowLeft),
+      'right' => (
+        PhysicalKeyboardKey.gameButton2,
+        LogicalKeyboardKey.arrowRight,
+      ),
+      'up' => (PhysicalKeyboardKey.gameButton3, LogicalKeyboardKey.arrowUp),
+      'down' => (PhysicalKeyboardKey.gameButton4, LogicalKeyboardKey.arrowDown),
+      _ => (null, null),
+    };
+    if (physical == null || logical == null) return;
+    final dispatch = ui.PlatformDispatcher.instance.onKeyData;
+    for (final type in [ui.KeyEventType.down, ui.KeyEventType.up]) {
+      dispatch?.call(
+        ui.KeyData(
+          timeStamp: _gamepadClock.elapsed,
+          type: type,
+          physical: physical.usbHidUsage,
+          logical: logical.keyId,
+          character: null,
+          // Flutter dispatches standalone synthesized events without waiting
+          // for a corresponding raw keyboard message.
+          synthesized: true,
+          deviceType: ui.KeyEventDeviceType.gamepad,
+        ),
+      );
+    }
+  }
+
   void _scrollWithRightStick(double dx, double dy) {
     if (!mounted) return;
     if (dy.abs() < 0.01 && dx.abs() < 0.01) return;
@@ -797,7 +871,9 @@ class _GamepadNavigationHostState extends ConsumerState<GamepadNavigationHost> {
       final primaryCtx = FocusManager.instance.primaryFocus?.context;
       if (primaryCtx != null && primaryCtx.mounted) {
         final s = Scrollable.maybeOf(primaryCtx);
-        if (s != null && s.position.hasPixels && s.position.maxScrollExtent > 0) {
+        if (s != null &&
+            s.position.hasPixels &&
+            s.position.maxScrollExtent > 0) {
           return s.position;
         }
       }

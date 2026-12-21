@@ -31,6 +31,7 @@ import 'features/settings/widgets/app_theme_mode_tile/app_theme_mode_tile.dart';
 import 'global_providers/global_providers.dart';
 import 'l10n/generated/app_localizations.dart';
 import 'routes/router_config.dart';
+import 'utils/desktop/gamescope_viewport.dart';
 import 'utils/extensions/custom_extensions.dart';
 import 'utils/launch_url_in_web.dart';
 import 'utils/misc/toast/toast.dart';
@@ -123,45 +124,51 @@ class TsumiruApp extends HookConsumerWidget {
             const DismissIntent(),
       },
       themeAnimationStyle: einkMode ? AnimationStyle.noAnimation : null,
-      builder: (context, child) {
-        final toastWrapped = AppSystemUiPolicy(
-          child: SideInsetSafeArea(child: FToastBuilder()(context, child)),
-        );
-        return ScrollbarTheme(
-          data: context.windowSizeClass >= WindowSizeClass.medium
-              ? wideScreenScrollbarTheme(Theme.of(context).colorScheme)
-              : const ScrollbarThemeData(),
-          child: ReduceMotionScope(
-            child: DesktopWindowScaffold(
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  Offstage(
-                    offstage: sessionChanging,
-                    child: TickerMode(
-                      enabled: !sessionChanging,
-                      child: ReauthBannerHost(
-                        child: kIsWeb
-                            ? _WebTitleBridge(
-                                routes: routes,
-                                child: _IncognitoNotificationBridge(
-                                  child: toastWrapped,
-                                ),
-                              )
-                            : _IncognitoNotificationBridge(child: toastWrapped),
+      builder: (context, child) => GamescopeViewport(
+        child: Builder(
+          builder: (context) {
+            final toastWrapped = AppSystemUiPolicy(
+              child: SideInsetSafeArea(child: FToastBuilder()(context, child)),
+            );
+            return ScrollbarTheme(
+              data: context.windowSizeClass >= WindowSizeClass.medium
+                  ? wideScreenScrollbarTheme(Theme.of(context).colorScheme)
+                  : const ScrollbarThemeData(),
+              child: ReduceMotionScope(
+                child: DesktopWindowScaffold(
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      Offstage(
+                        offstage: sessionChanging,
+                        child: TickerMode(
+                          enabled: !sessionChanging,
+                          child: ReauthBannerHost(
+                            child: kIsWeb
+                                ? _WebTitleBridge(
+                                    routes: routes,
+                                    child: _IncognitoNotificationBridge(
+                                      child: toastWrapped,
+                                    ),
+                                  )
+                                : _IncognitoNotificationBridge(
+                                    child: toastWrapped,
+                                  ),
+                          ),
+                        ),
                       ),
-                    ),
+                      if (sessionChanging)
+                        const Scaffold(
+                          body: Center(child: BusyCircularProgressIndicator()),
+                        ),
+                    ],
                   ),
-                  if (sessionChanging)
-                    const Scaffold(
-                      body: Center(child: BusyCircularProgressIndicator()),
-                    ),
-                ],
+                ),
               ),
-            ),
-          ),
-        );
-      },
+            );
+          },
+        ),
+      ),
       title: kAppName,
       debugShowCheckedModeBanner: false,
       theme: buildAppTheme(

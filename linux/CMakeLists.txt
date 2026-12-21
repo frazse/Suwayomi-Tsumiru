@@ -80,6 +80,7 @@ add_executable(${BINARY_NAME}
   "main.cc"
   "my_application.cc"
   "dual_screen.cc"
+  "gamepad.cc"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"
 )
 

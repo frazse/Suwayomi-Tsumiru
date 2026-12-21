@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -64,71 +66,79 @@ class _ContextualScreen extends HookConsumerWidget {
 }
 
 void main() {
-  testWidgets(
-    'D-pad bootstraps focus, A activates button, B pops pushed route',
-    (tester) async {
-      final router = GoRouter(
-        initialLocation: '/',
-        routes: [
-          ShellRoute(
-            builder: (context, state, child) =>
-                GlobalShortcutHost(child: child),
-            routes: [
-              GoRoute(
-                path: '/',
-                builder: (context, state) => _ContextualScreen(
-                  onCycleSubTab: (_) => false,
-                  onPrimary: () {},
-                  onSecondary: () {},
-                  onPushDetails: () => context.push('/details'),
-                ),
+  testWidgets('Linux gamepad events bootstrap focus, activate, and go back', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final router = GoRouter(
+      initialLocation: '/',
+      routes: [
+        ShellRoute(
+          builder: (context, state, child) => GlobalShortcutHost(child: child),
+          routes: [
+            GoRoute(
+              path: '/',
+              builder: (context, state) => _ContextualScreen(
+                onCycleSubTab: (_) => false,
+                onPrimary: () {},
+                onSecondary: () {},
+                onPushDetails: () => context.push('/details'),
               ),
-              GoRoute(
-                path: '/details',
-                builder: (context, state) =>
-                    const Scaffold(body: Center(child: Text('DETAILS'))),
-              ),
-            ],
-          ),
-        ],
-      );
-
-      await tester.pumpWidget(
-        ProviderScope(
-          child: MaterialApp.router(
-            shortcuts: <ShortcutActivator, Intent>{
-              ...WidgetsApp.defaultShortcuts,
-              const SingleActivator(LogicalKeyboardKey.gameButtonA):
-                  const ActivateIntent(),
-              const SingleActivator(LogicalKeyboardKey.gameButtonB):
-                  const DismissIntent(),
-            },
-            routerConfig: router,
-          ),
+            ),
+            GoRoute(
+              path: '/details',
+              builder: (context, state) =>
+                  const Scaffold(body: Center(child: Text('DETAILS'))),
+            ),
+          ],
         ),
-      );
-      await tester.pumpAndSettle();
+      ],
+    );
 
-      // Clear focus completely to simulate cold launch / returning from touch.
-      FocusManager.instance.primaryFocus?.unfocus();
-      await tester.pump();
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp.router(
+          shortcuts: <ShortcutActivator, Intent>{
+            ...WidgetsApp.defaultShortcuts,
+            const SingleActivator(LogicalKeyboardKey.gameButtonA):
+                const ActivateIntent(),
+            const SingleActivator(LogicalKeyboardKey.gameButtonB):
+                const DismissIntent(),
+          },
+          routerConfig: router,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
 
-      // Pressing D-pad Down should bootstrap focus onto the first body button.
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
-      await tester.pumpAndSettle();
+    const channel = MethodChannel('tsumiru/gamepad');
+    Future<void> press(String button) =>
+        tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+          channel.name,
+          channel.codec.encodeMethodCall(MethodCall('key', button)),
+          (_) {},
+        );
 
-      // Pressing Gamepad A activates "Open Details".
-      await tester.sendKeyEvent(LogicalKeyboardKey.gameButtonA);
-      await tester.pumpAndSettle();
-      expect(find.text('DETAILS'), findsOneWidget);
+    // Clear focus completely to simulate cold launch / returning from touch.
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pump();
 
-      // Pressing Gamepad B pops back to Home.
-      await tester.sendKeyEvent(LogicalKeyboardKey.gameButtonB);
-      await tester.pumpAndSettle();
-      expect(find.text('DETAILS'), findsNothing);
-      expect(find.text('Open Details'), findsOneWidget);
-    },
-  );
+    // Pressing D-pad Down should bootstrap focus onto the first body button.
+    await press('down');
+    await tester.pumpAndSettle();
+
+    // Pressing Gamepad A activates "Open Details".
+    await press('a');
+    await tester.pumpAndSettle();
+    expect(find.text('DETAILS'), findsOneWidget);
+
+    // Pressing Gamepad B pops back to Home.
+    await press('b');
+    await tester.pumpAndSettle();
+    expect(find.text('DETAILS'), findsNothing);
+    expect(find.text('Open Details'), findsOneWidget);
+  });
 
   testWidgets('L1/R1/X/Y invoke active screen contextual gamepad bindings', (
     tester,
@@ -171,54 +181,56 @@ void main() {
     expect(events, ['subtab:1', 'subtab:-1', 'primary', 'secondary']);
   });
 
-  testWidgets('Gamepad B dismisses modal dialog before popping underlying route', (
-    tester,
-  ) async {
-    final router = GoRouter(
-      initialLocation: '/',
-      routes: [
-        ShellRoute(
-          builder: (context, state, child) => GlobalShortcutHost(child: child),
-          routes: [
-            GoRoute(
-              path: '/',
-              builder: (context, state) => _ContextualScreen(
-                onCycleSubTab: (_) => false,
-                onPrimary: () {},
-                onSecondary: () {},
-                onPushDetails: () {},
+  testWidgets(
+    'Gamepad B dismisses modal dialog before popping underlying route',
+    (tester) async {
+      final router = GoRouter(
+        initialLocation: '/',
+        routes: [
+          ShellRoute(
+            builder: (context, state, child) =>
+                GlobalShortcutHost(child: child),
+            routes: [
+              GoRoute(
+                path: '/',
+                builder: (context, state) => _ContextualScreen(
+                  onCycleSubTab: (_) => false,
+                  onPrimary: () {},
+                  onSecondary: () {},
+                  onPushDetails: () {},
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp.router(
+            shortcuts: <ShortcutActivator, Intent>{
+              ...WidgetsApp.defaultShortcuts,
+              const SingleActivator(LogicalKeyboardKey.gameButtonA):
+                  const ActivateIntent(),
+              const SingleActivator(LogicalKeyboardKey.gameButtonB):
+                  const DismissIntent(),
+            },
+            routerConfig: router,
+          ),
         ),
-      ],
-    );
+      );
+      await tester.pumpAndSettle();
 
-    await tester.pumpWidget(
-      ProviderScope(
-        child: MaterialApp.router(
-          shortcuts: <ShortcutActivator, Intent>{
-            ...WidgetsApp.defaultShortcuts,
-            const SingleActivator(LogicalKeyboardKey.gameButtonA):
-                const ActivateIntent(),
-            const SingleActivator(LogicalKeyboardKey.gameButtonB):
-                const DismissIntent(),
-          },
-          routerConfig: router,
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
+      await tester.tap(find.text('Open Dialog'));
+      await tester.pumpAndSettle();
+      expect(find.text('Modal Dialog'), findsOneWidget);
 
-    await tester.tap(find.text('Open Dialog'));
-    await tester.pumpAndSettle();
-    expect(find.text('Modal Dialog'), findsOneWidget);
-
-    await tester.sendKeyEvent(LogicalKeyboardKey.gameButtonB);
-    await tester.pumpAndSettle();
-    expect(find.text('Modal Dialog'), findsNothing);
-    expect(find.text('Open Dialog'), findsOneWidget);
-  });
+      await tester.sendKeyEvent(LogicalKeyboardKey.gameButtonB);
+      await tester.pumpAndSettle();
+      expect(find.text('Modal Dialog'), findsNothing);
+      expect(find.text('Open Dialog'), findsOneWidget);
+    },
+  );
 
   testWidgets(
     'Cold-start unfocused directional press immediately enables traditional highlightMode and focuses first button',
@@ -267,9 +279,8 @@ void main() {
         FocusHighlightMode.traditional,
       );
       expect(
-        FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<
-          ElevatedButton
-        >(),
+        FocusManager.instance.primaryFocus?.context
+            ?.findAncestorWidgetOfExactType<ElevatedButton>(),
         isNotNull,
       );
     },
@@ -906,9 +917,7 @@ void main() {
                   builder: (context, ref, _) {
                     capturedRef = ref;
                     return const Scaffold(
-                      body: Center(
-                        child: GamepadButtonBadge(GamepadButton.x),
-                      ),
+                      body: Center(child: GamepadButtonBadge(GamepadButton.x)),
                     );
                   },
                 ),

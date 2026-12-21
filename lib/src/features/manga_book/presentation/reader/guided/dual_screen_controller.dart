@@ -9,6 +9,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../../../../../utils/desktop/gamescope_viewport.dart';
 import '../../../../../utils/platform/platform_runtime.dart';
 import '../../../domain/manga/manga_model.dart';
 import '../crop/border_crop.dart';
