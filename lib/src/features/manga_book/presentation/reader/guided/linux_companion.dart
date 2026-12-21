@@ -12,12 +12,26 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../../../utils/avif/avif_file_image_io.dart';
 import '../widgets/reader_mode/infinity_continuous/tall_page_image.dart';
+import 'gamescope_companion.dart';
 
 part 'linux_companion_chapters.dart';
 part 'linux_companion_library.dart';
 part 'linux_companion_reader.dart';
 
 const _channel = MethodChannel('tsumiru/dual_screen');
+GamescopeCompanionConnection? _gamescopeConnection;
+
+Future<void> runLinuxDualScreenCompanion() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  try {
+    _gamescopeConnection = await GamescopeCompanionConnection.connect();
+  } on SocketException catch (error) {
+    stderr.writeln('Could not connect the Gamescope companion: $error');
+    exit(1);
+  }
+  runApp(const LinuxDualScreenCompanion());
+}
+
 typedef _Payload = Map<Object?, Object?>;
 
 _Payload _map(Object? value) => value is Map ? _Payload.from(value) : {};
@@ -29,7 +43,11 @@ Color _color(Object? value, Color fallback) =>
     value is int ? Color(value) : fallback;
 
 void _send(String method, [Map<String, Object?>? arguments]) {
-  unawaited(_channel.invokeMethod<void>(method, arguments));
+  if (_gamescopeConnection case final connection?) {
+    connection.send(MethodCall(method, arguments));
+  } else {
+    unawaited(_channel.invokeMethod<void>(method, arguments));
+  }
 }
 
 void _openChapter(Object? mangaId, Object? chapterId) {
@@ -52,23 +70,35 @@ class _LinuxDualScreenCompanionState extends State<LinuxDualScreenCompanion> {
   bool? _readerDimmed;
   var _readerBlackout = false;
   var _freshShelf = false;
+  StreamSubscription<MethodCall>? _connectionSubscription;
 
   @override
   void initState() {
     super.initState();
-    _channel.setMethodCallHandler((call) async {
-      if (!mounted) return;
-      final data = _map(call.arguments);
-      setState(() {
-        if (call.method == 'setMode') {
-          _mode = _label(data['mode']);
-        } else {
-          _states[call.method] = data;
-        }
-      });
-    });
+    if (_gamescopeConnection case final connection?) {
+      _connectionSubscription = connection.messages.listen(
+        _receive,
+        onError: (Object _) => exit(1),
+        onDone: () => exit(0),
+        cancelOnError: true,
+      );
+    } else {
+      _channel.setMethodCallHandler((call) async => _receive(call));
+    }
     _send('ready');
     unawaited(_restoreReaderDim());
+  }
+
+  void _receive(MethodCall call) {
+    if (!mounted) return;
+    final data = _map(call.arguments);
+    setState(() {
+      if (call.method == 'setMode') {
+        _mode = _label(data['mode']);
+      } else {
+        _states[call.method] = data;
+      }
+    });
   }
 
   Future<void> _restoreReaderDim() async {
@@ -90,6 +120,7 @@ class _LinuxDualScreenCompanionState extends State<LinuxDualScreenCompanion> {
 
   @override
   void dispose() {
+    unawaited(_connectionSubscription?.cancel());
     _channel.setMethodCallHandler(null);
     super.dispose();
   }

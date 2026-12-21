@@ -101,8 +101,7 @@ class _TsumiruWidgetsBinding extends WidgetsFlutterBinding {
 
 void main(List<String> arguments) {
   if (!kIsWeb && arguments.contains('--dual-screen-companion')) {
-    WidgetsFlutterBinding.ensureInitialized();
-    runApp(const LinuxDualScreenCompanion());
+    unawaited(runLinuxDualScreenCompanion());
     return;
   }
   runZonedGuarded<Future<void>>(_startApp, _onFatalError);

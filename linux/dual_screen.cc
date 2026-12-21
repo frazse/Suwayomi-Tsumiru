@@ -176,6 +176,7 @@ class DualScreen {
   static void HandlePrimary(FlMethodChannel*, FlMethodCall* call, gpointer data) {
     auto* self = static_cast<DualScreen*>(data);
     const std::string method = fl_method_call_get_name(call);
+    if (HandleReaderDimPreference(method, call)) return;
     FlValue* args = fl_method_call_get_args(call);
     if (method == "isAvailable" || method == "activate") {
       if (method == "activate") self->active_ = true;
@@ -208,9 +209,29 @@ class DualScreen {
     fl_method_call_respond_success(call, nullptr, nullptr);
   }
 
-  static gchar* ReaderDimPreferencePath() {
-    return g_build_filename(g_get_user_config_dir(), APPLICATION_ID,
-                            "bottom-reader-dimmed", nullptr);
+  static bool HandleReaderDimPreference(const std::string& method,
+                                        FlMethodCall* call) {
+    if (method != "getReaderDimmed" && method != "setReaderDimmed") return false;
+    g_autofree gchar* path = g_build_filename(g_get_user_config_dir(), APPLICATION_ID,
+                                              "bottom-reader-dimmed", nullptr);
+    if (method == "getReaderDimmed") {
+      g_autofree gchar* contents = nullptr;
+      const bool dimmed = g_file_get_contents(path, &contents, nullptr, nullptr) &&
+                          g_strcmp0(contents, "1") == 0;
+      g_autoptr(FlValue) result = fl_value_new_bool(dimmed);
+      fl_method_call_respond_success(call, result, nullptr);
+    } else {
+      FlValue* args = fl_method_call_get_args(call);
+      if (fl_value_get_type(args) == FL_VALUE_TYPE_BOOL) {
+        g_autofree gchar* directory = g_path_get_dirname(path);
+        if (g_mkdir_with_parents(directory, 0700) == 0) {
+          g_file_set_contents(path, fl_value_get_bool(args) ? "1" : "0", 1,
+                              nullptr);
+        }
+      }
+      fl_method_call_respond_success(call, nullptr, nullptr);
+    }
+    return true;
   }
 
   static void HandleCompanion(FlMethodChannel*, FlMethodCall* call, gpointer data) {
@@ -222,24 +243,8 @@ class DualScreen {
         Send(self->companion_channel_, entry.first.c_str(), entry.second);
       }
       self->SendMode();
-    } else if (method == "getReaderDimmed") {
-      g_autofree gchar* path = ReaderDimPreferencePath();
-      g_autofree gchar* contents = nullptr;
-      const bool dimmed = g_file_get_contents(path, &contents, nullptr, nullptr) &&
-                          g_strcmp0(contents, "1") == 0;
-      g_autoptr(FlValue) result = fl_value_new_bool(dimmed);
-      fl_method_call_respond_success(call, result, nullptr);
+    } else if (HandleReaderDimPreference(method, call)) {
       return;
-    } else if (method == "setReaderDimmed") {
-      FlValue* args = fl_method_call_get_args(call);
-      if (fl_value_get_type(args) == FL_VALUE_TYPE_BOOL) {
-        g_autofree gchar* path = ReaderDimPreferencePath();
-        g_autofree gchar* directory = g_path_get_dirname(path);
-        if (g_mkdir_with_parents(directory, 0700) == 0) {
-          g_file_set_contents(path, fl_value_get_bool(args) ? "1" : "0", 1,
-                              nullptr);
-        }
-      }
     } else if (method.rfind("on", 0) == 0) {
       Send(self->primary_channel_, method.c_str(), fl_method_call_get_args(call));
     } else {
@@ -254,7 +259,18 @@ class DualScreen {
 void place_dual_screen_primary(GtkWindow* primary) {
   if (!DualScreenEnabled()) return;
   const auto monitors = SelectMonitors(gtk_widget_get_display(GTK_WIDGET(primary)));
-  if (monitors.primary < 0) return;
+  if (monitors.primary < 0) {
+    // Armada uses a separate compositor for each display in Game Mode.
+    const gchar* runtime = g_getenv("XDG_RUNTIME_DIR");
+    if (runtime != nullptr) {
+      g_autofree gchar* primary_socket =
+          g_build_filename(runtime, "gamescope-primary", nullptr);
+      if (g_file_test(primary_socket, G_FILE_TEST_EXISTS)) {
+        gtk_window_fullscreen(primary);
+      }
+    }
+    return;
+  }
 
   // First-run screens can appear before Flutter activates the companion.
   gtk_window_fullscreen_on_monitor(primary, gtk_window_get_screen(primary),

@@ -12,6 +12,7 @@ import 'package:flutter/services.dart';
 import '../../../../../utils/platform/platform_runtime.dart';
 import '../../../domain/manga/manga_model.dart';
 import '../crop/border_crop.dart';
+import 'gamescope_companion.dart';
 import 'panel_detector.dart';
 
 const MethodChannel _dualScreenChannel = MethodChannel('tsumiru/dual_screen');
@@ -323,6 +324,32 @@ class DualScreenService {
     focusedManga.value = manga;
   }
 
+  late final GamescopeCompanion? _gamescope =
+      isLinuxDualScreenRuntime && hasArmadaGamescopeSession
+      ? GamescopeCompanion((call) => unawaited(_handleMethodCall(call)))
+      : null;
+
+  Future<T?> _invoke<T>(
+    String method, [
+    Map<String, Object?>? arguments,
+  ]) async {
+    final gamescope = _gamescope;
+    if (gamescope == null) {
+      return _dualScreenChannel.invokeMethod<T>(method, arguments);
+    }
+    switch (method) {
+      case 'isAvailable':
+        return gamescope.available as T;
+      case 'activate':
+        return await gamescope.activate() as T;
+      case 'deactivate':
+        await gamescope.deactivate();
+      default:
+        gamescope.update(MethodCall(method, arguments));
+    }
+    return null;
+  }
+
   final List<DualScreenCallbacks> _callbackStack = [];
   bool _handlerInstalled = false;
   int _activeReaders = 0;
@@ -527,7 +554,7 @@ class DualScreenService {
   Future<bool> isSecondaryDisplayAvailable() async {
     if (!isSupported) return false;
     try {
-      final result = await _dualScreenChannel.invokeMethod<bool>('isAvailable');
+      final result = await _invoke<bool>('isAvailable');
       return result ?? false;
     } catch (_) {
       return false;
@@ -537,7 +564,7 @@ class DualScreenService {
   Future<bool> activate() async {
     if (!isSupported) return false;
     try {
-      final result = await _dualScreenChannel.invokeMethod<bool>('activate');
+      final result = await _invoke<bool>('activate');
       final shown = result ?? false;
       activePresentation.value = shown;
       return shown;
@@ -551,7 +578,7 @@ class DualScreenService {
     if (!isSupported) return;
     activePresentation.value = false;
     try {
-      await _dualScreenChannel.invokeMethod<void>('deactivate');
+      await _invoke<void>('deactivate');
     } catch (_) {}
   }
 
@@ -610,7 +637,7 @@ class DualScreenService {
   Future<void> setMode(String mode) async {
     if (!isSupported) return;
     try {
-      await _dualScreenChannel.invokeMethod<void>('setMode', {'mode': mode});
+      await _invoke<void>('setMode', {'mode': mode});
     } catch (_) {}
   }
 
@@ -620,7 +647,7 @@ class DualScreenService {
   }) async {
     if (!isSupported) return;
     try {
-      await _dualScreenChannel.invokeMethod<void>('updateLibraryState', {
+      await _invoke<void>('updateLibraryState', {
         ...payload,
         'activateMode': activateMode,
       });
@@ -675,7 +702,7 @@ class DualScreenService {
   }) async {
     if (!isSupported) return;
     try {
-      await _dualScreenChannel.invokeMethod<void>('updateDetailsState', {
+      await _invoke<void>('updateDetailsState', {
         ...payload,
         'activateMode': activateMode,
       });
@@ -733,7 +760,7 @@ class DualScreenService {
   }) async {
     if (!isSupported) return;
     try {
-      await _dualScreenChannel.invokeMethod<void>('updateWebtoonSplit', {
+      await _invoke<void>('updateWebtoonSplit', {
         'fraction': fraction,
         'backgroundColor': backgroundColor,
         'pages': [
@@ -762,7 +789,7 @@ class DualScreenService {
   }) async {
     if (!isSupported) return;
     try {
-      await _dualScreenChannel.invokeMethod<void>('updateState', {
+      await _invoke<void>('updateState', {
         'imagePath': imagePath,
         'pageIndex': pageIndex,
         'pageCount': pageCount,

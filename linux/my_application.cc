@@ -131,13 +131,14 @@ static void my_application_activate(GApplication* application) {
   GtkWindow* window =
       GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(application)));
 
-  gtk_window_set_title(window, "Tsumiru");
+  const bool companion = g_getenv("TSUMIRU_GAMESCOPE_COMPANION_SOCKET") != nullptr;
+  gtk_window_set_title(window, companion ? "Tsumiru — second display" : "Tsumiru");
   GdkScreen* screen = gtk_window_get_screen(window);
   GdkVisual* visual = gdk_screen_get_rgba_visual(screen);
   const bool composited = gdk_screen_is_composited(screen) && visual != nullptr;
   g_object_set_data(G_OBJECT(window), "tsumiru-composited",
                     GINT_TO_POINTER(composited));
-  if (composited) {
+  if (composited && !companion) {
     gtk_widget_set_visual(GTK_WIDGET(window), visual);
     configure_composited_window(window, screen);
   } else {
@@ -152,21 +153,25 @@ static void my_application_activate(GApplication* application) {
     hints.min_height = 360;
     gtk_window_set_geometry_hints(window, NULL, &hints, GDK_HINT_MIN_SIZE);
   }
-  place_dual_screen_primary(window);
+  if (companion) {
+    gtk_window_fullscreen(window);
+  } else {
+    place_dual_screen_primary(window);
+  }
   gtk_widget_show(GTK_WIDGET(window));
 
   g_autoptr(FlDartProject) project = fl_dart_project_new();
   fl_dart_project_set_dart_entrypoint_arguments(project, self->dart_entrypoint_arguments);
 
   FlView* view = fl_view_new(project);
-  if (composited) {
+  if (composited && !companion) {
     const GdkRGBA transparent_background = {0, 0, 0, 0};
     fl_view_set_background_color(view, &transparent_background);
   }
   gtk_widget_show(GTK_WIDGET(view));
   gtk_container_add(GTK_CONTAINER(window), GTK_WIDGET(view));
 
-  fl_register_plugins(FL_PLUGIN_REGISTRY(view));
+  if (!companion) fl_register_plugins(FL_PLUGIN_REGISTRY(view));
   register_dual_screen(window, fl_engine_get_binary_messenger(fl_view_get_engine(view)));
 
   g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
