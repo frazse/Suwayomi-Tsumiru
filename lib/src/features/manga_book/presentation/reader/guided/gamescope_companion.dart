@@ -172,16 +172,49 @@ class _GamescopeSession {
       );
     }, onError: (Object _) => unawaited(onDisconnect()));
 
-    final process = await Process.start(
+    const armadaLauncher = '/usr/bin/armada-run-bottom';
+    final runtime = Platform.environment['XDG_RUNTIME_DIR'];
+    final useArmadaLauncher =
+        runtime != null &&
+        File(p.join(runtime, 'armada-bottom-env')).existsSync() &&
+        File(armadaLauncher).existsSync();
+    final companionEnv = {
+      'TSUMIRU_GAMESCOPE_COMPANION_SOCKET': address.address,
+      'TSUMIRU_LINUX_DUAL_SCREEN': '1',
+    };
+    final companionArgs = [
       Platform.resolvedExecutable,
-      ['--dual-screen-companion'],
-      environment: {
-        'TSUMIRU_GAMESCOPE_COMPANION_SOCKET': address.address,
-        'GDK_BACKEND': 'wayland',
-        'WAYLAND_DISPLAY': _secondaryDisplay,
-        'GAMESCOPE_WAYLAND_DISPLAY': _secondaryDisplay,
-      },
-    );
+      '--dual-screen-companion',
+    ];
+    final process = useArmadaLauncher
+        ? await Process.start('/usr/bin/env', [
+            '-u',
+            'LD_PRELOAD',
+            '-u',
+            'LD_LIBRARY_PATH',
+            armadaLauncher,
+            '--defaults',
+            '--',
+            '/usr/bin/env',
+            '-u',
+            'LD_PRELOAD',
+            '-u',
+            'LD_LIBRARY_PATH',
+            'GDK_BACKEND=x11',
+            for (final entry in companionEnv.entries)
+              '${entry.key}=${entry.value}',
+            ...companionArgs,
+          ])
+        : await Process.start(
+            companionArgs.first,
+            companionArgs.skip(1).toList(),
+            environment: {
+              ...companionEnv,
+              'GDK_BACKEND': 'wayland',
+              'WAYLAND_DISPLAY': _secondaryDisplay,
+              'GAMESCOPE_WAYLAND_DISPLAY': _secondaryDisplay,
+            },
+          );
     if (_closed) {
       process.kill();
       return false;

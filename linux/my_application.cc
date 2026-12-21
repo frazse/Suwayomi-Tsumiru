@@ -1,6 +1,8 @@
 #include "my_application.h"
 
 #include <flutter_linux/flutter_linux.h>
+#include <gdk/gdkx.h>
+#include <X11/Xatom.h>
 
 #include "dual_screen.h"
 #include "flutter/generated_plugin_registrant.h"
@@ -125,6 +127,25 @@ static void configure_composited_window(GtkWindow* window, GdkScreen* screen) {
       screen, GTK_STYLE_PROVIDER(css), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
 }
 
+static void claim_gamescope_bottom_window(GtkWidget* widget, gpointer) {
+  GdkWindow* surface = gtk_widget_get_window(widget);
+  if (!GDK_IS_X11_WINDOW(surface)) return;
+
+  // Armada assigns this app ID to the companion layer on the lower display.
+  Display* display = GDK_WINDOW_XDISPLAY(surface);
+  const Window window = GDK_WINDOW_XID(surface);
+  const unsigned long app_id = 852199;
+  const auto* value = reinterpret_cast<const unsigned char*>(&app_id);
+  const Atom steam_game = XInternAtom(display, "STEAM_GAME", False);
+  const Atom base_layer = XInternAtom(display, "GAMESCOPECTRL_BASELAYER_APPID", False);
+  XChangeProperty(display, window, steam_game, XA_CARDINAL, 32, PropModeReplace,
+                  value, 1);
+  XChangeProperty(display, window, base_layer, XA_CARDINAL, 32, PropModeReplace,
+                  value, 1);
+  XRaiseWindow(display, window);
+  XFlush(display);
+}
+
 // Implements GApplication::activate.
 static void my_application_activate(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
@@ -154,6 +175,7 @@ static void my_application_activate(GApplication* application) {
     gtk_window_set_geometry_hints(window, NULL, &hints, GDK_HINT_MIN_SIZE);
   }
   if (companion) {
+    g_signal_connect(window, "map", G_CALLBACK(claim_gamescope_bottom_window), nullptr);
     gtk_window_fullscreen(window);
   } else {
     place_dual_screen_primary(window);
