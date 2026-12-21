@@ -722,6 +722,12 @@ void main() {
           latestFetchedAtSec: baseSec - 50,
         );
 
+        // A series highlighted in Library also exists in Catch-up.
+        DualScreenService.instance.reportFocusedManga(m2);
+        DualScreenService.instance.updatesCatchUpSelected.value = true;
+        addTearDown(() {
+          DualScreenService.instance.updatesCatchUpSelected.value = false;
+        });
         final libraryNotifier = ValueNotifier<List<MangaDto>>([m1, m2, m3]);
 
         await tester.pumpWidget(
@@ -750,6 +756,9 @@ void main() {
           );
           return tile.focusNode!;
         }
+
+        expect(focusNodeForKey('caught-101').hasPrimaryFocus, isTrue);
+        expect(DualScreenService.instance.focusedManga.value?.id, 101);
 
         // Focus the middle card (Second Catchup) via its FocusNode (keyboard/gamepad focus).
         focusNodeForKey('caught-102').requestFocus();

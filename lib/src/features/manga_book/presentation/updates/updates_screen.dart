@@ -1574,7 +1574,11 @@ class UpdatesScreen extends HookConsumerWidget {
         ? allUpdatesView
         : TouchTabPager(
             controller: tabController,
-            children: [allUpdatesView, const CatchUpTab(), const AutoReadTab()],
+            children: [
+              allUpdatesView,
+              CatchUpTab(selected: isCatchUpTab),
+              const AutoReadTab(),
+            ],
           );
 
     final scaffold = Scaffold(

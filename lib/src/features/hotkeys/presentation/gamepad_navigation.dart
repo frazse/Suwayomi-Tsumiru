@@ -490,8 +490,8 @@ class _GamepadNavigationHostState extends ConsumerState<GamepadNavigationHost> {
       final registry = ref.read(gamepadNavigationRegistryProvider);
       final navScope = registry.navBarScope;
       if (focusContent &&
-          FocusManager.instance.highlightMode ==
-              FocusHighlightMode.traditional) {
+          (_controllerNavigationActive ||
+              FocusManager.instance.highlightMode == FocusHighlightMode.traditional)) {
         if (registry.invokeRecoverFocus()) {
           return;
         }
@@ -791,7 +791,14 @@ class _GamepadNavigationHostState extends ConsumerState<GamepadNavigationHost> {
           .setDetected(call.arguments as bool);
     }
     if (call.method == 'key' && mounted) {
-      _dispatchLinuxGamepadKey(call.arguments);
+      final button = call.arguments;
+      if (button == 'left2' || button == 'right2') {
+        // Shell navigation should work before a Flutter leaf receives focus.
+        _controllerNavigationActive = true;
+        ref.read(gamepadDetectedProvider.notifier).setDetected(true);
+        if (_cycleMainBranch(button == 'left2' ? -1 : 1)) return null;
+      }
+      _dispatchLinuxGamepadKey(button);
     }
     if (call.method == 'rightStick') {
       final args = call.arguments as Map?;
@@ -991,11 +998,11 @@ class _GamepadNavigationHostState extends ConsumerState<GamepadNavigationHost> {
     }
   }
 
-  void _cycleMainBranch(int delta) {
+  bool _cycleMainBranch(int delta) {
     // Don't switch shell branches while a pushed detail/reader route or modal is covering the shell.
-    if (GoRouter.of(context).canPop()) return;
+    if (GoRouter.of(context).canPop()) return false;
     final shell = ref.read(navigationShellStateProvider).shell;
-    if (shell == null) return;
+    if (shell == null) return false;
 
     final isMediumPlus = context.windowSizeClass >= WindowSizeClass.medium;
     // Matches NavigationShellScreen: phone omits History (branch 2).
@@ -1011,6 +1018,7 @@ class _GamepadNavigationHostState extends ConsumerState<GamepadNavigationHost> {
 
     // Move focus cleanly into the newly visible branch after frame builds.
     _resetFocusAfterBranchChange(focusContent: true);
+    return true;
   }
 
   void _handleShoulder(int delta) {

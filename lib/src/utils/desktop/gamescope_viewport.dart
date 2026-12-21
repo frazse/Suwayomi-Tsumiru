@@ -23,7 +23,7 @@ double _readMainScale() {
   final scale = double.tryParse(
     Platform.environment['TSUMIRU_GAMESCOPE_SCALE'] ?? '',
   );
-  return scale != null && scale.isFinite ? scale.clamp(1.0, 2.0) : 1.5;
+  return scale != null && scale.isFinite ? scale.clamp(1.0, 2.0) : 1.4;
 }
 
 /// Lays out the app at handheld UI sizes, then paints directly into its

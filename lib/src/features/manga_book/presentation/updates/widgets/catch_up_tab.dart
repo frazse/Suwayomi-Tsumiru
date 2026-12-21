@@ -37,7 +37,9 @@ import '../controller/catch_up_controller.dart';
 const _kCatchUpCardSubtitleExtent = 22.0;
 
 class CatchUpTab extends ConsumerStatefulWidget {
-  const CatchUpTab({super.key});
+  const CatchUpTab({super.key, this.selected = true});
+
+  final bool selected;
 
   @override
   ConsumerState<CatchUpTab> createState() => _CatchUpTabState();
@@ -61,6 +63,8 @@ class _CatchUpTabState extends ConsumerState<CatchUpTab>
   bool _focusApplyScheduled = false;
   bool _pruneScheduled = false;
   bool _wasTabActive = false;
+  bool _selectFirstOnEntry = true;
+  MangaDto? _firstEntry;
   GamepadNavigationRegistry? _gamepadRegistry;
   GamepadScreenBinding? _gamepadBinding;
 
@@ -70,9 +74,6 @@ class _CatchUpTabState extends ConsumerState<CatchUpTab>
   @override
   void initState() {
     super.initState();
-    DualScreenService.instance.updatesCatchUpSelected.addListener(
-      _onCatchUpTabSelectedChanged,
-    );
     FocusManager.instance.addHighlightModeListener(_onHighlightModeChanged);
     _gamepadRegistry = ref.read(gamepadNavigationRegistryProvider);
     _gamepadBinding = GamepadScreenBinding(
@@ -88,6 +89,10 @@ class _CatchUpTabState extends ConsumerState<CatchUpTab>
     final activeNow = _isTabActive(context);
     if (activeNow && !_wasTabActive) {
       _restoreFocusedOrPendingOnReturn();
+    } else if (_wasTabActive &&
+        !activeNow &&
+        (ModalRoute.of(context)?.isCurrent ?? true)) {
+      _resetEntryFocus();
     }
     _wasTabActive = activeNow;
   }
@@ -99,9 +104,6 @@ class _CatchUpTabState extends ConsumerState<CatchUpTab>
       _gamepadBinding = null;
     }
     FocusManager.instance.removeHighlightModeListener(_onHighlightModeChanged);
-    DualScreenService.instance.updatesCatchUpSelected.removeListener(
-      _onCatchUpTabSelectedChanged,
-    );
     _scrollController.dispose();
     for (final node in _tileFocusNodes.values) {
       node.dispose();
@@ -120,24 +122,47 @@ class _CatchUpTabState extends ConsumerState<CatchUpTab>
       _hasNonPointerFocusIntent ||
       FocusManager.instance.highlightMode == FocusHighlightMode.traditional;
 
-  void _onCatchUpTabSelectedChanged() {
-    if (!mounted) return;
-    if (DualScreenService.instance.updatesCatchUpSelected.value) {
+  @override
+  void didUpdateWidget(covariant CatchUpTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.selected == oldWidget.selected) return;
+    if (widget.selected) {
       _restoreFocusedOrPendingOnReturn();
+    } else {
+      _resetEntryFocus();
     }
   }
 
-  void _adoptSpotlightMangaIfUnset() {
-    if (_focusedCatchUpMangaId != null) return;
-    final spotlightId = DualScreenService.instance.focusedManga.value?.id;
-    if (spotlightId != null && _lastOrderedIds.contains(spotlightId)) {
-      _focusedCatchUpMangaId = spotlightId;
+  void _resetEntryFocus() {
+    _selectFirstOnEntry = true;
+    _focusedCatchUpMangaId = null;
+    _pendingFocusMangaId = null;
+    _pendingFocusRetries = 0;
+  }
+
+  void _selectFirstEntry() {
+    final first = _firstEntry;
+    if (!_selectFirstOnEntry || first == null || !_isTabActive(context)) return;
+    _selectFirstOnEntry = false;
+    _focusedCatchUpMangaId = first.id;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted &&
+          _isTabActive(context) &&
+          _focusedCatchUpMangaId == first.id &&
+          DualScreenService.instance.updatesCatchUpSelected.value) {
+        DualScreenService.instance.reportFocusedManga(first);
+      }
+    });
+    if (_shouldHoldFocusRing) {
+      _pendingFocusMangaId = _focusedCatchUpMangaId;
+      _pendingFocusRetries = 6;
+      _scheduleApplyPendingFocus();
     }
   }
 
   void _restoreFocusedOrPendingOnReturn() {
     if (!_isTabActive(context)) return;
-    _adoptSpotlightMangaIfUnset();
+    _selectFirstEntry();
     if (_pendingFocusMangaId == null &&
         _focusedCatchUpMangaId != null &&
         _lastOrderedIds.contains(_focusedCatchUpMangaId) &&
@@ -155,11 +180,12 @@ class _CatchUpTabState extends ConsumerState<CatchUpTab>
 
   bool _handleRecoverFocus() {
     if (!mounted || !_isTabActive(context)) return false;
-    _adoptSpotlightMangaIfUnset();
+    _selectFirstEntry();
     final targetId = _pendingFocusMangaId ?? _focusedCatchUpMangaId;
     if (targetId == null || !_lastOrderedIds.contains(targetId)) {
       return false;
     }
+    _hasNonPointerFocusIntent = true;
     _pendingFocusMangaId = targetId;
     _pendingFocusRetries = 6;
     _applyPendingFocus();
@@ -167,7 +193,7 @@ class _CatchUpTabState extends ConsumerState<CatchUpTab>
   }
 
   bool _isTabActive(BuildContext context) {
-    if (!mounted) return false;
+    if (!mounted || !widget.selected) return false;
     if (!TickerMode.valuesOf(context).enabled) return false;
     final route = ModalRoute.of(context);
     if (route != null && !route.isCurrent) return false;
@@ -240,11 +266,7 @@ class _CatchUpTabState extends ConsumerState<CatchUpTab>
     final nextIds = [for (final e in nextEntries) e.manga.id];
     final previousIds = _lastOrderedIds;
     final previousCaughtUpIds = _lastCaughtUpIds;
-    final previousFocusedId =
-        _focusedCatchUpMangaId ??
-        (DualScreenService.instance.updatesCatchUpSelected.value
-            ? DualScreenService.instance.focusedManga.value?.id
-            : null);
+    final previousFocusedId = _focusedCatchUpMangaId;
 
     if (previousFocusedId != null &&
         previousIds.contains(previousFocusedId) &&
@@ -302,11 +324,13 @@ class _CatchUpTabState extends ConsumerState<CatchUpTab>
       }
     }
 
+    _firstEntry = nextEntries.firstOrNull?.manga;
     _lastOrderedIds = nextIds;
     _lastCaughtUpIds = caughtUpIds;
     _lastCaughtUpIndexById = caughtUpIndexById;
     _lastContinueIndexById = continueIndexById;
     _lastCaughtUpCount = caughtUpCount;
+    _selectFirstEntry();
     _schedulePruneStaleFocusNodes();
 
     if (_pendingFocusMangaId != null && _isTabActive(context)) {

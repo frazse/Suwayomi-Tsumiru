@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:tsumiru/src/features/hotkeys/presentation/gamepad_button_badge.dart';
 import 'package:tsumiru/src/features/hotkeys/presentation/gamepad_navigation.dart';
 import 'package:tsumiru/src/features/hotkeys/presentation/global_shortcut_host.dart';
+import 'package:tsumiru/src/routes/router_config.dart';
 import 'package:tsumiru/src/widgets/touch_tab_pager.dart';
 
 class _ContextualScreen extends HookConsumerWidget {
@@ -341,6 +342,8 @@ void main() {
   testWidgets(
     'Switching to Downloads then tapping a NavigationRail tab with touch does not trap D-pad focus in the tab column',
     (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
       final navBarScope = FocusScopeNode(debugLabel: 'nav-bar');
       addTearDown(navBarScope.dispose);
       late WidgetRef shellRef;
@@ -357,6 +360,8 @@ void main() {
                   return Consumer(
                     builder: (context, ref, _) {
                       shellRef = ref;
+                      ref.read(navigationShellStateProvider).shell =
+                          navigationShell;
                       ref.read(gamepadNavigationRegistryProvider).navBarScope =
                           navBarScope;
                       return Material(
@@ -442,6 +447,22 @@ void main() {
         ProviderScope(child: MaterialApp.router(routerConfig: router)),
       );
       await tester.pumpAndSettle();
+
+      const channel = MethodChannel('tsumiru/gamepad');
+      Future<void> trigger(String button) =>
+          tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+            channel.name,
+            channel.codec.encodeMethodCall(MethodCall('key', button)),
+            (_) {},
+          );
+
+      // Each trigger must work before D-pad navigation or any other key.
+      await trigger('right2');
+      await tester.pumpAndSettle();
+      expect(find.text('Download Item'), findsOneWidget);
+      await trigger('left2');
+      await tester.pumpAndSettle();
+      expect(find.text('Library Manga'), findsOneWidget);
 
       // 1. Start on Library with controller focus on the manga button.
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
