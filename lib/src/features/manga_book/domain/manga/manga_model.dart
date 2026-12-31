@@ -46,6 +46,12 @@ int? resolveQuickResumeChapterId(MangaDto manga) {
 }
 
 extension MangaExtensions on MangaDto {
+  GuidedPanelDirection? get guidedPanelDirection {
+    final key = MangaMetaKeys.guidedPanelDirection.key;
+    final value = meta.where((item) => item.key == key).firstOrNull?.value;
+    return GuidedPanelDirection.values.where((dir) => dir.name == value).firstOrNull;
+  }
+
   MangaMeta get metaData => MangaMeta.fromJson({
     for (final metaItem in meta) metaItem.key: metaItem.value,
   });
@@ -257,6 +263,7 @@ enum MangaMetaKeys {
   readerPadding("flutter_readerPadding"),
   readerOrientation("flutter_readerOrientation"),
   readerTapInvert("flutter_readerTapInvert"),
+  guidedPanelDirection("flutter_guidedPanelDirection"),
   offsetDoublePages("webUI_shouldOffsetDoubleSpreads"),
   pageGap("webUI_pageGap"),
   scanlator("flutter_scanlator"),

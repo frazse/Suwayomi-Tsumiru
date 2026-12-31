@@ -9,13 +9,17 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../../../../constants/enum.dart';
+import '../../../../../../../global_providers/global_providers.dart';
 import '../../../../../../../utils/extensions/custom_extensions.dart';
 import '../../../../../../../utils/platform/platform_runtime.dart';
 import '../../../../../../../widgets/compact_switch.dart';
 import '../../../../../../settings/presentation/reader/widgets/reader_paged_prefs/panel_server_url_tile.dart';
 import '../../../../../../settings/presentation/reader/widgets/reader_paged_prefs/reader_paged_prefs.dart';
+import '../../../../../domain/manga/manga_model.dart';
+import '../../../../manga_details/controller/manga_details_controller.dart';
 import '../../../controller/reader_settings_model.dart';
 import '../../../guided/guided_display_settings_controls.dart';
+import '../../reader_mode/join_split_pages.dart';
 
 class DualScreenTab extends ConsumerWidget {
   const DualScreenTab({super.key, required this.mangaId});
@@ -58,6 +62,16 @@ class DualScreenTab extends ConsumerWidget {
           value: settings.guidedReading,
           onChanged: model.setGuidedReading,
         ),
+        if (!kIsWeb)
+          CompactSwitchListTile(
+            title: const Text('Auto-join split pages for this manga'),
+            subtitle: const Text('In guided reading, place a short image below a tall page of the same width.'),
+            value: ref.watch(joinSplitPagesProvider(mangaId)),
+            onChanged: (value) {
+              ref.read(joinSplitPagesProvider(mangaId).notifier).state = value;
+              ref.read(sharedPreferencesProvider).setBool(joinKey(mangaId), value);
+            },
+          ),
         _SectionLabel(context.l10n.guidedPanelDirection),
         _ChipRow(
           children: [
@@ -67,6 +81,11 @@ class DualScreenTab extends ConsumerWidget {
                 showCheckmark: false,
                 label: Text(dir.toLocale(context)),
                 onSelected: (_) => model.setGuidedPanelDirection(dir),
+              ),
+            if (ref.watch(mangaWithIdProvider(mangaId: mangaId)).value?.guidedPanelDirection != null)
+              ActionChip(
+                label: Text(context.l10n.reset),
+                onPressed: () => model.setGuidedPanelDirection(null),
               ),
           ],
         ),

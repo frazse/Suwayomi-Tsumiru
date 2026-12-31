@@ -3848,3 +3848,22 @@ List<({Uint8List grid, _GridBox box})>? _findSlantedHorizontalSplit({
   ];
 }
 
+
+/// Read vertical strips from right to left. Use the gap between panel
+/// centers so uneven borders and offset title panels still group together.
+List<PanelRect> fourKomaOrder(List<PanelRect> panels) {
+  if (panels.length < 2) return panels;
+  final byX = [...panels]..sort((a, b) => b.centerX.compareTo(a.centerX));
+  final result = <PanelRect>[];
+  final column = <PanelRect>[];
+  for (final panel in byX) {
+    if (column.isNotEmpty && column.last.centerX - panel.centerX > 0.2) {
+      column.sort((a, b) => a.top.compareTo(b.top));
+      result.addAll(column);
+      column.clear();
+    }
+    column.add(panel);
+  }
+  column.sort((a, b) => a.top.compareTo(b.top));
+  return result..addAll(column);
+}

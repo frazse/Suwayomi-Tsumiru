@@ -38,6 +38,7 @@ const _readerMetaKeys = {
   'flutter_readerPadding',
   'flutter_readerOrientation',
   'flutter_readerTapInvert',
+  'flutter_guidedPanelDirection',
   'flutter_chapterListMode',
 };
 

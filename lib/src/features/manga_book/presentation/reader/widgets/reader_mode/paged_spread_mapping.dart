@@ -29,12 +29,14 @@ class PageUnit {
 }
 
 class SpreadEntry {
-  const SpreadEntry(this.first, [this.second]);
+  const SpreadEntry(this.first, [this.second, this.joinedPath]);
+
+  final String? joinedPath;
 
   final PageUnit first;
   final PageUnit? second;
 
-  bool get isPair => second != null;
+  bool get isPair => second != null && joinedPath == null;
 
   /// The RAW source page reported outward for this display position — always
   /// the reading-first source page (seekbar contract).
@@ -45,10 +47,10 @@ class SpreadEntry {
 
   @override
   bool operator ==(Object other) =>
-      other is SpreadEntry && other.first == first && other.second == second;
+      other is SpreadEntry && other.first == first && other.second == second && other.joinedPath == joinedPath;
 
   @override
-  int get hashCode => Object.hash(first, second);
+  int get hashCode => Object.hash(first, second, joinedPath);
 
   @override
   String toString() =>

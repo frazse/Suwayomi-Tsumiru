@@ -49,6 +49,7 @@ import '../../utils/reader_progress_queue.dart';
 import '../reader_wrapper.dart';
 import 'infinity_continuous/infinity_continuous_feedback.dart';
 import 'infinity_continuous/infinity_continuous_utils.dart';
+import 'join_split_pages.dart';
 import 'paged_display_window.dart';
 import 'paged_reader_viewport.dart';
 import 'paged_spread_mapping.dart';
@@ -620,6 +621,13 @@ class MultiChapterPagedReaderMode extends HookConsumerWidget {
     final prevChapterExists = headAdjacency?.second != null;
     final nextChapterExists = tailAdjacency?.first != null;
 
+    final joined = useJoinedPages(
+      ref,
+      guidedReading && ref.watch(joinSplitPagesProvider(manga.id)),
+      currentVisibleChapter.value.id,
+      currentChapterPageIndex.value,
+      loadedById(currentVisibleChapter.value.id)?.pages.pages ?? const [],
+    );
     final window = useMemoized(
       () {
         final windowChapters = <WindowChapter>[
@@ -638,16 +646,20 @@ class MultiChapterPagedReaderMode extends HookConsumerWidget {
                             .chapterNumber,
                       ) >
                       0,
-              mapping: buildSpreadMapping(
-                pageCount: loadedChapters.value[index].pages.pages.length,
-                doublePages: wantDouble,
-                splitWide: splitWide,
-                splitInvert: splitInvert,
-                offsetDoublePages: offsetDoublePages,
-                isWide: (raw) =>
-                    (widePages.value[loadedChapters.value[index].chapterId] ??
-                            const {})
-                        .contains(raw),
+              mapping: joinMapping(
+                buildSpreadMapping(
+                  pageCount: loadedChapters.value[index].pages.pages.length,
+                  doublePages: wantDouble,
+                  splitWide: splitWide,
+                  splitInvert: splitInvert,
+                  offsetDoublePages: offsetDoublePages,
+                  isWide: (raw) =>
+                      (widePages.value[loadedChapters.value[index].chapterId] ??
+                              const {})
+                          .contains(raw),
+                ),
+                loadedChapters.value[index].chapterId,
+                joined,
               ),
               pages: loadedChapters.value[index].pages.pages,
             ),
@@ -662,6 +674,7 @@ class MultiChapterPagedReaderMode extends HookConsumerWidget {
       [
         loadedChapters.value,
         wantDouble,
+        joined,
         splitWide,
         splitInvert,
         offsetDoublePages,
@@ -807,12 +820,20 @@ class MultiChapterPagedReaderMode extends HookConsumerWidget {
       final entry =
           mapping.entries[mapping.rawToDisplay(currentChapterPageIndex.value)];
       final second = entry.second;
-      if (second != null && second.raw != entry.first.raw) {
+      if (entry.isPair && second != null && second.raw != entry.first.raw) {
         spreadPageIndexes = reversePair
             ? [second.raw, entry.first.raw]
             : [entry.first.raw, second.raw];
       }
     }
+
+    // Progress tracks the lower source page, but the composite and its
+    // panel coordinates are keyed by the upper page.
+    final progressIndex = currentChapterPageIndex.value;
+    final guidedRaw = joined.containsKey((
+      chapterId: currentVisibleChapter.value.id,
+      raw: progressIndex - 1,
+    )) ? progressIndex - 1 : progressIndex;
 
     final detectedPanels =
         useState<Map<({int chapterId, int raw}), PanelDetectionResult>>(
@@ -823,7 +844,19 @@ class MultiChapterPagedReaderMode extends HookConsumerWidget {
     final activePanelIndexState = useState<int>(0);
     final activePanelTotalState = useState<int>(1);
 
-    final panelRightToLeft = settings.guidedPanelDirection.isRightToLeft;
+    final direction = settings.guidedPanelDirection;
+    final panelRightToLeft = direction.isRightToLeft;
+
+    PanelDetectionResult ordered(PanelDetectionResult result) {
+      if (direction != GuidedPanelDirection.fourKoma) return result;
+      return PanelDetectionResult(
+        panels: fourKomaOrder(result.panels),
+        cropRect: result.cropRect,
+        fromServer: result.fromServer,
+        fromLocalAi: result.fromLocalAi,
+      );
+    }
+
     final cropBorders = settings.cropBorders;
     final dualScreenEnabled = settings.dualScreenReader;
     final panelServerUrl = ref.watch(panelServerUrlProvider);
@@ -835,7 +868,7 @@ class MultiChapterPagedReaderMode extends HookConsumerWidget {
       panelDetectionGen.value++;
       detectedPanels.value = const {};
       return null;
-    }, [panelRightToLeft, cropBorders, panelServerUrl]);
+    }, [direction, cropBorders, panelServerUrl, joined]);
 
     String? pageUrlFor(int chapterId, int raw) {
       final lc = loadedById(chapterId);
@@ -864,6 +897,8 @@ class MultiChapterPagedReaderMode extends HookConsumerWidget {
       // Resolve the local page file in parallel so we never delay querying
       // the panel server while waiting for the client image download.
       Future<String?> resolveFilePath() async {
+        final joinedPath = joined[key];
+        if (joinedPath != null) return joinedPath;
         final cachedPath = resolvedPageFiles.value[key];
         if (cachedPath != null) return cachedPath;
         try {
@@ -883,7 +918,7 @@ class MultiChapterPagedReaderMode extends HookConsumerWidget {
         return;
       }
 
-      if (panelServerUrl.isNotEmpty) {
+      if (panelServerUrl.isNotEmpty && !joined.containsKey(key)) {
         final memPanels = PanelServerClient.instance.peekMemoryCache(
           serverUrl: panelServerUrl,
           pageUrl: url,
@@ -898,10 +933,12 @@ class MultiChapterPagedReaderMode extends HookConsumerWidget {
           if (!context.mounted || gen != panelDetectionGen.value) return;
           detectedPanels.value = {
             ...detectedPanels.value,
-            key: PanelDetectionResult(
-              panels: memPanels,
-              cropRect: cropRect,
-              fromServer: true,
+            key: ordered(
+              PanelDetectionResult(
+                panels: memPanels,
+                cropRect: cropRect,
+                fromServer: true,
+              ),
             ),
           };
           return;
@@ -942,7 +979,7 @@ class MultiChapterPagedReaderMode extends HookConsumerWidget {
             if (detectedPanels.value.containsKey(key)) return;
             detectedPanels.value = {
               ...detectedPanels.value,
-              key: localResult,
+              key: ordered(localResult),
             };
           });
         }
@@ -955,7 +992,7 @@ class MultiChapterPagedReaderMode extends HookConsumerWidget {
           if (existing != null && existing.fromServer) return;
           final isStillCurrent =
               currentVisibleChapter.value.id == chapterId &&
-              currentChapterPageIndex.value == raw;
+              guidedRaw == raw;
           if (isStillCurrent &&
               existing != null &&
               activePanelIndexState.value > 0) {
@@ -972,10 +1009,12 @@ class MultiChapterPagedReaderMode extends HookConsumerWidget {
           if (!context.mounted || gen != panelDetectionGen.value) return;
           detectedPanels.value = {
             ...detectedPanels.value,
-            key: PanelDetectionResult(
-              panels: serverPanels,
-              cropRect: cropRect,
-              fromServer: true,
+            key: ordered(
+              PanelDetectionResult(
+                panels: serverPanels,
+                cropRect: cropRect,
+                fromServer: true,
+              ),
             ),
           };
           return;
@@ -999,7 +1038,7 @@ class MultiChapterPagedReaderMode extends HookConsumerWidget {
       );
       if (!context.mounted || gen != panelDetectionGen.value) return;
       if (detectedPanels.value.containsKey(key)) return;
-      detectedPanels.value = {...detectedPanels.value, key: result};
+      detectedPanels.value = {...detectedPanels.value, key: ordered(result)};
     }
 
     // Trigger panel detection and local file resolution for current and adjacent pages.
@@ -1008,7 +1047,7 @@ class MultiChapterPagedReaderMode extends HookConsumerWidget {
         if (!guidedReading && !dualScreenEnabled) return null;
         var cancelled = false;
         final chId = currentVisibleChapter.value.id;
-        final raw = currentChapterPageIndex.value;
+        final raw = guidedRaw;
 
         Future<void> run() async {
           // Prioritize the currently visible page so it acquires the panel
@@ -1052,9 +1091,10 @@ class MultiChapterPagedReaderMode extends HookConsumerWidget {
         guidedReading,
         dualScreenEnabled,
         currentVisibleChapter.value.id,
-        currentChapterPageIndex.value,
+        guidedRaw,
         visibleChapterPages.pages.length,
-        panelRightToLeft,
+        direction,
+        joined,
         cropBorders,
         panelServerUrl,
       ],
@@ -1071,7 +1111,7 @@ class MultiChapterPagedReaderMode extends HookConsumerWidget {
         }
         var cancelled = false;
         final chId = currentVisibleChapter.value.id;
-        final raw = currentChapterPageIndex.value;
+        final raw = guidedRaw;
 
         Future<void> prefetchUpcoming() async {
           // Yield briefly so the visible page's high-priority upscale submits first.
@@ -1115,7 +1155,7 @@ class MultiChapterPagedReaderMode extends HookConsumerWidget {
       [
         upscalerMode,
         currentVisibleChapter.value.id,
-        currentChapterPageIndex.value,
+        guidedRaw,
         visibleChapterPages.pages.length,
         cropBorders,
       ],
@@ -1130,7 +1170,7 @@ class MultiChapterPagedReaderMode extends HookConsumerWidget {
       if (failedPageReloads == null) return null;
       Future<void> retryCurrentAnalysis() async {
         final chId = currentVisibleChapter.value.id;
-        final raw = currentChapterPageIndex.value;
+        final raw = guidedRaw;
         final key = (chapterId: chId, raw: raw);
         if (resolvedPageFiles.value[key] == null ||
             !detectedPanels.value.containsKey(key)) {
@@ -1180,9 +1220,9 @@ class MultiChapterPagedReaderMode extends HookConsumerWidget {
     // Push current page + panel highlight state to the bottom screen.
     final currentKey = (
       chapterId: currentVisibleChapter.value.id,
-      raw: currentChapterPageIndex.value,
+      raw: guidedRaw,
     );
-    final currentFilePath = resolvedPageFiles.value[currentKey];
+    final currentFilePath = joined[currentKey] ?? resolvedPageFiles.value[currentKey];
     final currentDetection = detectedPanels.value[currentKey];
     final colorScheme = context.theme.colorScheme;
     final bgArgb = colorScheme.surface.toARGB32();
@@ -1201,7 +1241,7 @@ class MultiChapterPagedReaderMode extends HookConsumerWidget {
         unawaited(
           DualScreenService.instance.updateState(
             imagePath: currentFilePath,
-            pageIndex: currentChapterPageIndex.value,
+            pageIndex: progressIndex,
             pageCount: visibleChapterPages.pages.length,
             panelIndex: activePanelIndexState.value.clamp(
               0,
@@ -1223,7 +1263,7 @@ class MultiChapterPagedReaderMode extends HookConsumerWidget {
         currentDetection,
         activePanelIndexState.value,
         activePanelTotalState.value,
-        currentChapterPageIndex.value,
+        guidedRaw,
         visibleChapterPages.pages.length,
         currentVisibleChapter.value.name,
         guidedReading,
@@ -1241,7 +1281,7 @@ class MultiChapterPagedReaderMode extends HookConsumerWidget {
       if (!guidedReading && !dualScreenEnabled) return;
       if (panelServerUrl.isNotEmpty &&
           (chapterId != currentVisibleChapter.value.id ||
-              raw != currentChapterPageIndex.value)) {
+              raw != guidedRaw)) {
         // When using a remote panel server, let the current-page + sequential
         // prefetch pipeline manage requests so preloaded PageView pages don't
         // flood the server's inference lock.
@@ -1253,7 +1293,7 @@ class MultiChapterPagedReaderMode extends HookConsumerWidget {
           raw,
           isCurrentPage:
               chapterId == currentVisibleChapter.value.id &&
-              raw == currentChapterPageIndex.value,
+              raw == guidedRaw,
         ),
       );
     }
@@ -1265,7 +1305,7 @@ class MultiChapterPagedReaderMode extends HookConsumerWidget {
       int totalPanels,
     ) {
       if (chapterId != currentVisibleChapter.value.id ||
-          raw != currentChapterPageIndex.value) {
+          raw != guidedRaw) {
         return;
       }
       if (activePanelIndexState.value != panelIndex ||

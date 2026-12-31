@@ -4,6 +4,8 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../../../constants/enum.dart';
@@ -105,6 +107,20 @@ class DoublePageView extends StatelessWidget {
   Widget _slot(PageUnit unit, {Alignment alignment = Alignment.center}) {
     if (unit.raw >= pages.length) {
       return const Center(child: CenterTsumiruShimmerIndicator());
+    }
+    if (entry.joinedPath case final path?) {
+      return _SpreadImage(
+        imageProvider: FileImage(File(path)),
+        raw: unit.raw,
+        half: unit.half,
+        rotateWide: rotateWide,
+        rotateWideInvert: rotateWideInvert,
+        fit: pageFit ?? BoxFit.contain,
+        alignment: alignment,
+        onPageWide: onPageWide,
+        onNaturalSize: onNaturalSize,
+        naturalSize: naturalSize,
+      );
     }
     return ServerImage(
       showReloadButton: true,

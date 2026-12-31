@@ -13,6 +13,8 @@ import '../../../../../utils/misc/app_utils.dart';
 import '../../../../../utils/misc/toast/toast.dart';
 import '../../../../../utils/webui_meta/webui_meta_codec.dart';
 import '../../../../../utils/webui_meta/webui_settings.dart';
+import '../../../../library/data/default_category.dart';
+import '../../../../library/presentation/category/controller/edit_category_controller.dart';
 import '../../../../settings/presentation/reader/widgets/reader_filter_prefs/reader_filter_prefs.dart';
 import '../../../../settings/presentation/reader/widgets/reader_general_prefs/reader_general_prefs.dart';
 import '../../../../settings/presentation/reader/widgets/reader_invert_tap_tile/reader_invert_tap_tile.dart';
@@ -32,6 +34,18 @@ import 'reader_setting.dart';
 
 part 'reader_settings_model.freezed.dart';
 part 'reader_settings_model.g.dart';
+
+final _fourKomaLabel = RegExp(
+  r'\b(?:4|yon)[\s_‐‑–-]*koma\b|[4４四]コマ',
+  caseSensitive: false,
+);
+
+GuidedPanelDirection? suggestedPanelDirection({
+  required Iterable<String> genres,
+  required Iterable<String> categories,
+}) => genres.any(_fourKomaLabel.hasMatch) || categories.any(_fourKomaLabel.hasMatch)
+    ? GuidedPanelDirection.fourKoma
+    : null;
 
 abstract final class ReaderSettings {
   /// Keep the Default sentinel here; the engine resolves the app-wide mode later.
@@ -410,7 +424,8 @@ abstract final class ReaderSettings {
   );
 
   static final guidedPanelDirection = ReaderSetting<GuidedPanelDirection>(
-    scope: ReaderSettingScope.global,
+    scope: ReaderSettingScope.perSeries,
+    perSeriesKey: MangaMetaKeys.guidedPanelDirection,
     global: guidedPanelDirectionKeyProvider,
     fallback: DBKeys.guidedPanelDirection.initial as GuidedPanelDirection,
   );
@@ -549,7 +564,6 @@ class ReaderSettingsModel extends _$ReaderSettingsModel {
   late Grayscale _grayscale;
   late InvertedColors _invertedColors;
   late GuidedReading _guidedReading;
-  late GuidedPanelDirectionKey _guidedPanelDirection;
   late DualScreenReader _dualScreenReader;
   // Globals of the per-series fields, for the "For this series" OFF path.
   late ReaderModeKey _readerModeKey;
@@ -623,7 +637,6 @@ class ReaderSettingsModel extends _$ReaderSettingsModel {
     _grayscale = ref.read(grayscaleProvider.notifier);
     _invertedColors = ref.read(invertedColorsProvider.notifier);
     _guidedReading = ref.read(guidedReadingProvider.notifier);
-    _guidedPanelDirection = ref.read(guidedPanelDirectionKeyProvider.notifier);
     _dualScreenReader = ref.read(dualScreenReaderProvider.notifier);
     _readerModeKey = ref.read(readerModeKeyProvider.notifier);
     _navigationLayoutKey = ref.read(readerNavigationLayoutKeyProvider.notifier);
@@ -632,8 +645,19 @@ class ReaderSettingsModel extends _$ReaderSettingsModel {
     _readerPaddingKey = ref.read(readerPaddingKeyProvider.notifier);
     _webUiSettings = ref.read(webUiSettingsProvider.notifier);
     _toast = ref.read(toastProvider);
-    final meta =
-        ref.watch(mangaWithIdProvider(mangaId: mangaId)).value?.metaData;
+    final manga = ref.watch(mangaWithIdProvider(mangaId: mangaId)).value;
+    final meta = manga?.metaData;
+    var direction = manga?.guidedPanelDirection;
+    if (manga != null && direction == null) {
+      final ids = manga.categories.nodes.map((c) => c.id).toSet();
+      final defaultId = ref.watch(settledDefaultCategoryIdProvider);
+      if (ids.isEmpty && defaultId != null) ids.add(defaultId);
+      final categories = ref.watch(categoryControllerProvider).value;
+      direction = suggestedPanelDirection(
+        genres: manga.genre,
+        categories: categories?.where((c) => ids.contains(c.id)).map((c) => c.name) ?? const [],
+      );
+    }
     return ReaderSettingsState(
       readerMode: ReaderSettings.mode.resolveWith(ref, meta?.readerMode),
       navigationLayout: ReaderSettings.navigationLayout
@@ -733,7 +757,7 @@ class ReaderSettingsModel extends _$ReaderSettingsModel {
       invertedColors: ReaderSettings.invertedColors.resolveWith(ref, null),
       guidedReading: ReaderSettings.guidedReading.resolveWith(ref, null),
       guidedPanelDirection:
-          ReaderSettings.guidedPanelDirection.resolveWith(ref, null),
+          ReaderSettings.guidedPanelDirection.resolveWith(ref, direction),
       dualScreenReader: ReaderSettings.dualScreenReader.resolveWith(ref, null),
     );
   }
@@ -879,8 +903,10 @@ class ReaderSettingsModel extends _$ReaderSettingsModel {
 
   void setGuidedReading(bool value) => _guidedReading.update(value);
 
-  void setGuidedPanelDirection(GuidedPanelDirection value) =>
-      _guidedPanelDirection.update(value);
+  Future<void> setGuidedPanelDirection(GuidedPanelDirection? value) =>
+      value == null
+          ? _clearMetaThenWriteGlobal(MangaMetaKeys.guidedPanelDirection, null)
+          : _patchMeta(MangaMetaKeys.guidedPanelDirection, value.name);
 
   void setDualScreenReader(bool value) => _dualScreenReader.update(value);
 
