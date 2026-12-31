@@ -55,6 +55,7 @@ import 'controller/library_manga_list.dart';
 import 'widgets/category_tab_strip.dart';
 import 'widgets/desktop_library_toolbar.dart';
 import 'widgets/library_cover_size_slider.dart';
+import 'widgets/library_manga_cover_menu.dart';
 import 'widgets/library_manga_grid_view.dart';
 import 'widgets/library_manga_organizer.dart';
 import 'widgets/library_random_entry.dart';
@@ -178,7 +179,11 @@ Widget _groupedBody({
   required bool byCategory,
   required bool showCounts,
   required List<Widget> Function() tabViews,
-}) => Consumer(
+  List<GroupedTab>? groupTabs,
+  int? groupType,
+}) => _GroupTabRequest(
+  tabs: groupTabs,
+  groupType: groupType,
   builder: (context, ref, _) => Padding(
     padding: context.usesDesktopShell ? EdgeInsets.zero : KEdgeInsets.h8.size,
     child: useTabs
@@ -209,6 +214,28 @@ Widget _groupedBody({
   ),
 );
 
+class _GroupTabRequest extends ConsumerWidget {
+  const _GroupTabRequest({
+    required this.tabs,
+    required this.groupType,
+    required this.builder,
+  });
+  final List<GroupedTab>? tabs;
+  final int? groupType;
+  final Widget Function(BuildContext, WidgetRef, Widget?) builder;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    ref.listen(libraryTabRequestProvider, (_, request) {
+      final index = tabs?.indexWhere((t) => t.id == request?.categoryId) ?? -1;
+      if (request?.groupType == groupType && index >= 0) {
+        DefaultTabController.of(context).index = index;
+      }
+    });
+    return builder(context, ref, null);
+  }
+}
+
 /// Gives each desktop tab its own controller so the scrollbar attaches to only one position.
 class _TabScrollHost extends HookWidget {
   const _TabScrollHost({required this.child});
@@ -238,23 +265,51 @@ class _TabSelectionScope extends HookConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final controller = DefaultTabController.of(context);
     final tabKey = tabs.map((t) => t.id).join(',');
+    ref.listen(libraryTabRequestProvider, (_, request) {
+      if (request == null || request.groupType != LibraryGroup.byDefault) {
+        return;
+      }
+      final index = tabs.indexWhere((t) => t.id == request.categoryId);
+      if (index < 0 && request.categoryId != kAllCategoryId) {
+        selected.value = request.categoryId;
+        return;
+      }
+      controller.index = max(0, index);
+    });
+    final listLoading = ref.watch(
+      libraryMangaListProvider.select((value) => value.isLoading),
+    );
+    final categoriesLoading = ref.watch(
+      categoryControllerProvider.select((value) => value.isLoading),
+    );
+    final settled = !listLoading && !categoriesLoading;
     useEffect(() {
+      void publish() {
+        if (controller.index >= tabs.length) return;
+        final id = tabs[controller.index].id;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (context.mounted) {
+            ref.read(libraryActiveCategoryProvider.notifier).update(id);
+          }
+        });
+      }
+
       void onChange() {
         if (controller.index < tabs.length) {
           selected.value = tabs[controller.index].id;
-          final id = selected.value;
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (context.mounted) {
-              ref.read(libraryActiveCategoryProvider.notifier).update(id);
-            }
-          });
         }
+        publish();
       }
 
       controller.addListener(onChange);
-      onChange();
+      // A tab can vanish while the library reloads, so only a settled list replaces the remembered tab.
+      if (settled) {
+        onChange();
+      } else {
+        publish();
+      }
       return () => controller.removeListener(onChange);
-    }, [controller, tabKey]);
+    }, [controller, tabKey, settled]);
     return child;
   }
 }
@@ -282,7 +337,7 @@ class LibraryScreen extends HookConsumerWidget {
       final running = next.value;
       if (running == null) return;
       if (lastRunning.value && !running) {
-        ref.invalidate(libraryMangaListProvider);
+        _refreshLibraryAfterSync(ref);
       }
       lastRunning.value = running;
     });
@@ -305,7 +360,7 @@ class LibraryScreen extends HookConsumerWidget {
             ref.read(serverUnreachableProvider),
         needsReauth: ref.read(needsReauthProvider),
       )) {
-        ref.invalidate(libraryMangaListProvider);
+        _refreshLibraryAfterSync(ref);
       }
     });
 
@@ -315,7 +370,7 @@ class LibraryScreen extends HookConsumerWidget {
   }
 }
 
-/// Refreshes the library after a watched SyncYomi sync may have changed entries or categories.
+/// Refreshes the library after a SyncYomi sync, library update or app resume.
 void _refreshLibraryAfterSync(WidgetRef ref) {
   ref.invalidate(libraryMangaListProvider);
   ref.invalidate(categoryControllerProvider);
@@ -400,6 +455,10 @@ Widget _emptyLibraryTopBarSlot(WidgetRef ref, {required Widget child}) {
               trailing: trailing,
             ),
             minWidth: libraryTopBarSlotMinWidth(trailing.length),
+            preferredWidth: libraryTopBarSlotPreferredWidth(
+              context,
+              trailing.length,
+            ),
             child: child,
           ),
         ),
@@ -628,6 +687,10 @@ class _DefaultLibraryToggledSearch extends HookConsumerWidget {
                       trailing: trailing,
                     ),
                     minWidth: libraryTopBarSlotMinWidth(trailing.length),
+                    preferredWidth: libraryTopBarSlotPreferredWidth(
+                      bodyContext,
+                      trailing.length,
+                    ),
                     child: _libraryBody(
                       ref,
                       header: topBar
@@ -829,6 +892,10 @@ class _DefaultLibraryStickySearch extends HookConsumerWidget {
                     trailing: trailing,
                   ),
                   minWidth: libraryTopBarSlotMinWidth(trailing.length),
+                  preferredWidth: libraryTopBarSlotPreferredWidth(
+                    bodyContext,
+                    trailing.length,
+                  ),
                   child: NestedScrollView(
                     controller: scrollController,
                     physics: einkMode
@@ -1183,6 +1250,10 @@ class _GroupedLibraryToggledSearch extends HookConsumerWidget {
                     trailing: trailing,
                   ),
                   minWidth: libraryTopBarSlotMinWidth(trailing.length),
+                  preferredWidth: libraryTopBarSlotPreferredWidth(
+                    bodyContext,
+                    trailing.length,
+                  ),
                   child: _libraryBody(
                     ref,
                     grouped: true,
@@ -1216,6 +1287,8 @@ class _GroupedLibraryToggledSearch extends HookConsumerWidget {
                       sections: _groupSections(tabs),
                       byCategory: false,
                       showCounts: showCounts,
+                      groupTabs: tabs,
+                      groupType: groupType,
                       tabViews: () => tabs.map((t) {
                         final content = _GroupedMangaList(
                           key: ValueKey(t.id),
@@ -1358,6 +1431,10 @@ class _GroupedLibraryStickySearch extends HookConsumerWidget {
                     trailing: trailing,
                   ),
                   minWidth: libraryTopBarSlotMinWidth(trailing.length),
+                  preferredWidth: libraryTopBarSlotPreferredWidth(
+                    bodyContext,
+                    trailing.length,
+                  ),
                   child: NestedScrollView(
                     controller: scrollController,
                     physics: einkMode
@@ -1479,6 +1556,8 @@ class _GroupedLibraryStickySearch extends HookConsumerWidget {
                             sections: _groupSections(tabs),
                             byCategory: false,
                             showCounts: showCounts,
+                            groupTabs: tabs,
+                            groupType: groupType,
                             tabViews: () => tabs.map((t) {
                               final content = _GroupedMangaList(
                                 key: ValueKey(t.id),
@@ -1805,6 +1884,14 @@ class _GroupedMangaList extends ConsumerWidget {
             pageBuilder: (_, pageItems, _) => LibraryMangaGridView(
               items: pageItems,
               onOpen: (manga) => MangaRoute(mangaId: manga.id).push(context),
+              onSecondaryTapAt: (manga, point) => showLibraryMangaCoverMenu(
+                context: context,
+                ref: ref,
+                point: point,
+                manga: manga,
+                onOpen: () => MangaRoute(mangaId: manga.id).push(context),
+                refresh: () => ref.invalidate(libraryMangaListProvider),
+              ),
             ),
           );
         }
@@ -1826,6 +1913,14 @@ class _GroupedMangaList extends ConsumerWidget {
           child: LibraryMangaGridView(
             items: items,
             onOpen: (manga) => MangaRoute(mangaId: manga.id).push(context),
+            onSecondaryTapAt: (manga, point) => showLibraryMangaCoverMenu(
+              context: context,
+              ref: ref,
+              point: point,
+              manga: manga,
+              onOpen: () => MangaRoute(mangaId: manga.id).push(context),
+              refresh: () => ref.invalidate(libraryMangaListProvider),
+            ),
           ),
         );
       },

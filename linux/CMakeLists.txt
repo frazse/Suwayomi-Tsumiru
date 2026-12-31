@@ -64,6 +64,8 @@ pkg_check_modules(X11 REQUIRED IMPORTED_TARGET x11)
 pkg_check_modules(AVIF REQUIRED IMPORTED_TARGET libavif>=1.0.0)
 pkg_check_modules(GDKPIXBUF REQUIRED IMPORTED_TARGET gdk-pixbuf-2.0)
 pkg_check_modules(LIBPNG REQUIRED IMPORTED_TARGET libpng)
+pkg_check_modules(TURBOJPEG REQUIRED IMPORTED_TARGET libturbojpeg)
+pkg_check_modules(WEBP REQUIRED IMPORTED_TARGET libwebp)
 find_library(TSUMIRU_AVIF_LIBRARY NAMES avif HINTS ${AVIF_LIBRARY_DIRS})
 if(NOT "$ENV{TSUMIRU_BUNDLE_AVIF_DEPS}" STREQUAL "0" AND NOT TSUMIRU_AVIF_LIBRARY)
   message(FATAL_ERROR "libavif not found; cannot bundle the AVIF runtime closure")
@@ -81,6 +83,7 @@ add_executable(${BINARY_NAME}
   "my_application.cc"
   "dual_screen.cc"
   "gamepad.cc"
+  "local_server.cc"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"
 )
 
@@ -96,13 +99,22 @@ target_link_libraries(${BINARY_NAME} PRIVATE
   "-Wl,--push-state,--no-as-needed" gcc_s "-Wl,--pop-state")
 target_link_libraries(${BINARY_NAME} PRIVATE flutter)
 target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::GTK PkgConfig::X11)
+# libflutter_linux_gtk exports _Unwind_*, so libgcc_s must be NEEDED first or C++ exceptions abort.
+target_link_options(${BINARY_NAME} PRIVATE "LINKER:--push-state,--no-as-needed,-lgcc_s,--pop-state")
 
 add_library(tsumiru_avif SHARED
   "tsumiru_avif.cc"
   "tsumiru_avif.h"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../native/page_core.cc"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../native/page_decode_linux.cc"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../native/page_sniff.cc"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../native/page_webp.cc"
 )
 apply_standard_settings(tsumiru_avif)
-target_link_libraries(tsumiru_avif PRIVATE PkgConfig::AVIF PkgConfig::GDKPIXBUF PkgConfig::LIBPNG)
+target_compile_features(tsumiru_avif PRIVATE cxx_std_17)
+target_include_directories(tsumiru_avif PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../native")
+target_link_libraries(tsumiru_avif PRIVATE PkgConfig::AVIF PkgConfig::GDKPIXBUF PkgConfig::LIBPNG
+  PkgConfig::TURBOJPEG PkgConfig::WEBP)
 # DT_RPATH makes $ORIGIN apply to transitive codec dependencies.
 set_target_properties(tsumiru_avif PROPERTIES
   INSTALL_RPATH "$ORIGIN"
@@ -165,6 +177,7 @@ install(TARGETS tsumiru_avif
 if(NOT "$ENV{TSUMIRU_BUNDLE_AVIF_DEPS}" STREQUAL "0")
   install(CODE "set(TSUMIRU_AVIF_LIBRARY \"${TSUMIRU_AVIF_LIBRARY}\")" COMPONENT Runtime)
   install(CODE "set(TSUMIRU_PNG_LIBRARIES \"${LIBPNG_LINK_LIBRARIES}\")" COMPONENT Runtime)
+  install(CODE "set(TSUMIRU_PAGE_LIBRARIES \"${TURBOJPEG_LINK_LIBRARIES};${WEBP_LINK_LIBRARIES}\")" COMPONENT Runtime)
   install(CODE "set(TSUMIRU_AVIF_LIB_DIR \"${TSUMIRU_AVIF_LIB_DIR}\")" COMPONENT Runtime)
   install(CODE "set(TSUMIRU_AVIF_DEST \"\$ENV{DESTDIR}${INSTALL_BUNDLE_LIB_DIR}\")" COMPONENT Runtime)
   install(CODE "set(CMAKE_OBJDUMP \"${CMAKE_OBJDUMP}\")" COMPONENT Runtime)
@@ -173,7 +186,7 @@ if(NOT "$ENV{TSUMIRU_BUNDLE_AVIF_DEPS}" STREQUAL "0")
       RESOLVED_DEPENDENCIES_VAR _avif_resolved
       UNRESOLVED_DEPENDENCIES_VAR _avif_unresolved
       CONFLICTING_DEPENDENCIES_PREFIX _avif_conflict
-      LIBRARIES "${TSUMIRU_AVIF_LIBRARY}" ${TSUMIRU_PNG_LIBRARIES}
+      LIBRARIES "${TSUMIRU_AVIF_LIBRARY}" ${TSUMIRU_PNG_LIBRARIES} ${TSUMIRU_PAGE_LIBRARIES}
       DIRECTORIES "${TSUMIRU_AVIF_LIB_DIR}")
     if(_avif_unresolved)
       message(FATAL_ERROR "Unresolved libavif runtime dependencies: ${_avif_unresolved}")
@@ -181,7 +194,7 @@ if(NOT "$ENV{TSUMIRU_BUNDLE_AVIF_DEPS}" STREQUAL "0")
     if(_avif_conflict_FILENAMES)
       message(FATAL_ERROR "Conflicting libavif runtime dependencies: ${_avif_conflict_FILENAMES}")
     endif()
-    set(_avif_all "${TSUMIRU_AVIF_LIBRARY}" ${TSUMIRU_PNG_LIBRARIES})
+    set(_avif_all "${TSUMIRU_AVIF_LIBRARY}" ${TSUMIRU_PNG_LIBRARIES} ${TSUMIRU_PAGE_LIBRARIES})
     list(APPEND _avif_all ${_avif_resolved})
     foreach(_dep IN LISTS _avif_all)
       get_filename_component(_name "${_dep}" NAME)

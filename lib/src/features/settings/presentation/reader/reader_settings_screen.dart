@@ -210,11 +210,6 @@ class ReaderSettingsScreen extends ConsumerWidget {
                         id: 'ignoreSafeArea',
                         child: ReaderIgnoreSafeAreaTile(),
                       ),
-                    // Padding applies to the non-scrolling axis in both paged and long-strip modes.
-                    const SettingsHighlightTarget(
-                      id: 'readerPadding',
-                      child: ReaderPaddingSlider(),
-                    ),
                   ],
                 ),
                 const SizedBox(height: 16),
@@ -405,6 +400,10 @@ class ReaderSettingsScreen extends ConsumerWidget {
                           centerMarginTypeKeyProvider.notifier,
                         ),
                       ),
+                    ),
+                    const SettingsHighlightTarget(
+                      id: 'readerPadding',
+                      child: ReaderPaddingSlider(),
                     ),
                     SettingsHighlightTarget(
                       id: 'cropBordersPaged',
@@ -686,16 +685,16 @@ class ReaderSettingsScreen extends ConsumerWidget {
                             .update(v.clamp(200, 2000)),
                       ),
                     ),
-                    if (!kIsWeb)
-                      _BoolTile(
-                        title: context.l10n.splitTallImages,
-                        value: ref
-                            .watch(splitTallImagesProvider)
-                            .ifNull(splitTallImagesDefault),
-                        onChanged: ref
-                            .read(splitTallImagesProvider.notifier)
-                            .update,
+                    const SettingsHighlightTarget(
+                      id: 'longStripSidePadding',
+                      child: ReaderPaddingSlider(mode: ReaderMode.webtoon),
+                    ),
+                    const SettingsHighlightTarget(
+                      id: 'longStripGapsSidePadding',
+                      child: ReaderPaddingSlider(
+                        mode: ReaderMode.continuousVertical,
                       ),
+                    ),
                     SettingsHighlightTarget(
                       id: 'cropBordersLongStrip',
                       child: _BoolTile(

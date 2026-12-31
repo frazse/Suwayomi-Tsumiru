@@ -8,11 +8,13 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:diacritic/diacritic.dart';
+import 'package:hooks_riverpod/legacy.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../../../../constants/db_keys.dart';
 import '../../../../../constants/enum.dart';
 import '../../../../../features/offline/data/offline_download_providers.dart';
+import '../../../../../features/offline/data/offline_repository.dart';
 import '../../../../../features/offline/data/server_reachability.dart';
 import '../../../../../global_providers/global_providers.dart';
 import '../../../../../utils/extensions/custom_extensions.dart';
@@ -386,7 +388,9 @@ class CategoryMangaListWithQueryAndFilter
     final mangaFilterCompleted = ref.watch(libraryMangaFilterCompletedProvider);
     final mangaFilterStarted = options.started;
     final mangaFilterBookmarked = options.bookmarked;
-    final mangaFilterOffline = ref.watch(libraryMangaFilterOfflineProvider);
+    final mangaFilterOffline = ref.watch(offlineEnabledProvider)
+        ? ref.watch(libraryMangaFilterOfflineProvider)
+        : null;
     final offlineMangaIds =
         ref.watch(offlineDeviceMangaIdsProvider).value ?? const <int>{};
     final mangaFilterLewd = ref.watch(libraryMangaFilterLewdProvider);
@@ -465,6 +469,11 @@ class LibraryQuery extends _$LibraryQuery with StateProviderMixin<String?> {
   @override
   String? build() => null;
 }
+
+final libraryTabRequestProvider =
+    StateProvider<({int categoryId, int groupType, int serial})?>(
+      (Ref ref) => null,
+    );
 
 /// Debounces expensive filter/sort/group passes by 300 ms; the field uses the raw query.
 @riverpod
@@ -574,8 +583,18 @@ void listenCategoryFilter(
   void Function(List<String>?) update,
   DBKeys key,
 ) {
-  ref.listen(categoryControllerProvider, (_, next) {
-    update(validCategoryFilter(ref, next, current(), key));
+  ref.listen(categoryControllerProvider, (_, _) {
+    Future.microtask(() {
+      if (!ref.mounted) return;
+      final selected = current();
+      final valid = validCategoryFilter(
+        ref,
+        ref.read(categoryControllerProvider),
+        selected,
+        key,
+      );
+      if (!identical(valid, selected)) update(valid);
+    });
   });
 }
 
@@ -833,7 +852,9 @@ class GroupedMangaListWithQueryAndFilter
     final mangaFilterBookmarked = ref.watch(
       libraryMangaFilterBookmarkedProvider,
     );
-    final mangaFilterOffline = ref.watch(libraryMangaFilterOfflineProvider);
+    final mangaFilterOffline = ref.watch(offlineEnabledProvider)
+        ? ref.watch(libraryMangaFilterOfflineProvider)
+        : null;
     final offlineMangaIds =
         ref.watch(offlineDeviceMangaIdsProvider).value ?? const <int>{};
     final mangaFilterLewd = ref.watch(libraryMangaFilterLewdProvider);
@@ -936,6 +957,14 @@ class LibraryEntryFilters extends _$LibraryEntryFilters {
   void update(Map<String, bool?> value) => state = value;
 }
 
+bool libraryCategoryFilterApplies(
+  bool? enabled,
+  List<String>? include,
+  List<String>? exclude,
+) =>
+    (enabled ?? false) &&
+    ((include?.isNotEmpty ?? false) || (exclude?.isNotEmpty ?? false));
+
 @riverpod
 int libraryFilterActiveCount(Ref ref) {
   final options = ref.watch(
@@ -945,14 +974,20 @@ int libraryFilterActiveCount(Ref ref) {
   );
   var count = options.filterCount;
   for (final provider in [
-    libraryMangaFilterOfflineProvider,
+    if (ref.watch(offlineEnabledProvider)) libraryMangaFilterOfflineProvider,
     libraryMangaFilterCompletedProvider,
     libraryMangaFilterLewdProvider,
   ]) {
     if (ref.watch(provider) != null) count++;
   }
   if ((ref.watch(libraryMangaFilterMinRatingProvider) ?? 0) > 0) count++;
-  if (ref.watch(libraryFilterCategoriesProvider).ifNull(false)) count++;
+  if (libraryCategoryFilterApplies(
+    ref.watch(libraryFilterCategoriesProvider),
+    ref.watch(libraryFilterCategoriesIncludeProvider),
+    ref.watch(libraryFilterCategoriesExcludeProvider),
+  )) {
+    count++;
+  }
   if (ref.watch(libraryFilterTagsProvider).ifNull(false)) count++;
   return count;
 }

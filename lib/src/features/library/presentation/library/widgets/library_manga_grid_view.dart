@@ -190,6 +190,7 @@ class LibraryMangaGridView extends StatelessWidget {
     required this.items,
     required this.onOpen,
     this.onLongPress,
+    this.onSecondaryTapAt,
     this.selection = const {},
     this.linkLocationFor,
   });
@@ -197,6 +198,7 @@ class LibraryMangaGridView extends StatelessWidget {
   final List<MangaDto> items;
   final void Function(MangaDto manga) onOpen;
   final void Function(MangaDto manga)? onLongPress;
+  final void Function(MangaDto manga, Offset point)? onSecondaryTapAt;
 
   final Set<int> selection;
 
@@ -209,6 +211,7 @@ class LibraryMangaGridView extends StatelessWidget {
         items: items,
         onOpen: onOpen,
         onLongPress: onLongPress,
+        onSecondaryTapAt: onSecondaryTapAt,
         selection: selection,
         linkLocationFor: linkLocationFor,
       ),
@@ -223,6 +226,7 @@ class LibraryMangaSliver extends ConsumerWidget {
     required this.items,
     required this.onOpen,
     this.onLongPress,
+    this.onSecondaryTapAt,
     this.selection = const {},
     this.linkLocationFor,
   });
@@ -230,6 +234,7 @@ class LibraryMangaSliver extends ConsumerWidget {
   final List<MangaDto> items;
   final void Function(MangaDto manga) onOpen;
   final void Function(MangaDto manga)? onLongPress;
+  final void Function(MangaDto manga, Offset point)? onSecondaryTapAt;
 
   final Set<int> selection;
 
@@ -258,6 +263,10 @@ class LibraryMangaSliver extends ConsumerWidget {
         .watch(showContinueReadingButtonProvider)
         .ifNull(false);
     final selecting = selection.isNotEmpty;
+    ValueChanged<Offset>? secondaryTapFor(MangaDto manga) =>
+        onSecondaryTapAt == null
+        ? null
+        : (point) => onSecondaryTapAt!(manga, point);
     VoidCallback? continueReadingFor(MangaDto manga) {
       if (!showContinueReading || selecting) return null;
       final chapter = manga.user.firstUnreadChapter;
@@ -303,6 +312,7 @@ class LibraryMangaSliver extends ConsumerWidget {
               MangaRoute(mangaId: manga.id).location,
           onPressed: () => onOpen(manga),
           onLongPress: onLongPress == null ? null : () => onLongPress!(manga),
+          onSecondaryTapAt: secondaryTapFor(manga),
           onContinueReading: continueReadingFor(manga),
           showCountBadges: true,
           showTitle: showTitle,
@@ -382,6 +392,7 @@ class LibraryMangaSliver extends ConsumerWidget {
             onLongPress: onLongPress == null
                 ? null
                 : () => onLongPress!(items[index]),
+            onSecondaryTapAt: secondaryTapFor(items[index]),
             onContinueReading: continueReadingFor(items[index]),
             showCountBadges: true,
             scale: listScale,
@@ -404,6 +415,7 @@ class LibraryMangaSliver extends ConsumerWidget {
             onLongPress: onLongPress == null
                 ? null
                 : () => onLongPress!(items[index]),
+            onSecondaryTapAt: secondaryTapFor(items[index]),
             onContinueReading: continueReadingFor(items[index]),
             showBadges: true,
             outlineOnCovers: outlineOnCovers,

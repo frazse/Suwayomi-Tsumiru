@@ -114,8 +114,9 @@ class _ChaptersState extends State<_Chapters> {
           ],
         ),
       );
-      if (!mounted || confirmed != true || widget.data['mangaId'] != mangaId)
+      if (!mounted || confirmed != true || widget.data['mangaId'] != mangaId) {
         return;
+      }
     }
     _send('onDetailsChapterAction', {
       'mangaId': mangaId,

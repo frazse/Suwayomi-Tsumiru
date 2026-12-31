@@ -8,11 +8,13 @@ import 'package:fluentui_system_icons/fluentui_system_icons.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../../constants/db_keys.dart';
 import '../../../../../constants/enum.dart';
 import '../../../../../utils/extensions/custom_extensions.dart';
 import '../../../../../widgets/custom_checkbox_list_tile.dart';
 import '../../../../../widgets/manga_cover/providers/manga_cover_providers.dart';
 import '../../../../../widgets/organizer_heading.dart';
+import '../../../../offline/data/offline_repository.dart';
 
 class LibraryMangaBadges extends ConsumerWidget {
   const LibraryMangaBadges({super.key, this.scrollable = true});
@@ -24,6 +26,10 @@ class LibraryMangaBadges extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final unreadMode =
         ref.watch(unreadBadgeStyleProvider) ?? UnreadBadgeMode.count;
+    final noNewChapters = ref.watch(noNewChaptersBadgeProvider) ?? false;
+    final thresholdMonths =
+        ref.watch(noNewChaptersThresholdMonthsProvider) ??
+        DBKeys.noNewChaptersThresholdMonths.initial as int;
 
     return ListView(
       shrinkWrap: true,
@@ -52,11 +58,12 @@ class LibraryMangaBadges extends ConsumerWidget {
           provider: downloadedBadgeProvider,
           onChanged: ref.read(downloadedBadgeProvider.notifier).update,
         ),
-        CustomCheckboxListTile(
-          title: context.l10n.onDevice,
-          provider: onDeviceBadgeProvider,
-          onChanged: ref.read(onDeviceBadgeProvider.notifier).update,
-        ),
+        if (ref.watch(offlineEnabledProvider))
+          CustomCheckboxListTile(
+            title: context.l10n.onDevice,
+            provider: onDeviceBadgeProvider,
+            onChanged: ref.read(onDeviceBadgeProvider.notifier).update,
+          ),
         CustomCheckboxListTile(
           title: context.l10n.readProgressBar,
           provider: readProgressBarProvider,
@@ -79,6 +86,30 @@ class LibraryMangaBadges extends ConsumerWidget {
           provider: languageBadgeProvider,
           onChanged: ref.read(languageBadgeProvider.notifier).update,
         ),
+        CustomCheckboxListTile(
+          title: context.l10n.noNewChapters,
+          provider: noNewChaptersBadgeProvider,
+          onChanged: ref.read(noNewChaptersBadgeProvider.notifier).update,
+        ),
+        if (noNewChapters)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                for (final months in const [1, 3, 6])
+                  FilterChip(
+                    selected: thresholdMonths == months,
+                    showCheckmark: false,
+                    label: Text(context.l10n.noNewChaptersAfter(months)),
+                    onSelected: (_) => ref
+                        .read(noNewChaptersThresholdMonthsProvider.notifier)
+                        .update(months),
+                  ),
+              ],
+            ),
+          ),
         OrganizerHeading(context.l10n.badgeLayout),
         OrganizerHint(context.l10n.badgeLayoutHint),
         const BadgeLayoutList(),
@@ -92,17 +123,32 @@ class BadgeLayoutList extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final layout = ref.watch(libraryBadgeLayoutProvider);
+    final fullLayout = ref.watch(libraryBadgeLayoutProvider);
+    final offlineEnabled = ref.watch(offlineEnabledProvider);
+    final layout = offlineEnabled
+        ? fullLayout
+        : [
+            for (final p in fullLayout)
+              if (p.badge != LibraryBadge.onDevice) p,
+          ];
 
     // onReorderItem already adjusts for removal; newIndex is the final slot.
     void move(int oldIndex, int newIndex) {
-      final ids = layout.map((p) => p.badge.id).toList();
-      ids.insert(newIndex, ids.removeAt(oldIndex));
+      final moved = layout[oldIndex].badge.id;
+      final remaining = [
+        for (var i = 0; i < layout.length; i++)
+          if (i != oldIndex) layout[i].badge.id,
+      ];
+      final ids = fullLayout.map((p) => p.badge.id).toList()..remove(moved);
+      final targetIdx = newIndex >= remaining.length
+          ? ids.length
+          : ids.indexOf(remaining[newIndex]);
+      ids.insert(targetIdx < 0 ? ids.length : targetIdx, moved);
       ref.read(badgeOrderProvider.notifier).update(ids);
     }
 
     void toggleSide(LibraryBadge badge, BadgeSide current) {
-      final right = layout
+      final right = fullLayout
           .where((p) => p.side == BadgeSide.right)
           .map((p) => p.badge.id)
           .toSet();
@@ -156,13 +202,19 @@ class _BadgeLayoutRow extends StatelessWidget {
       child: Row(
         children: [
           // Use an explicit drag handle so the side button stays tappable.
-          ReorderableDragStartListener(
-            index: index,
-            child: const Padding(
+          if (badge == LibraryBadge.noNewChapters)
+            const Padding(
               padding: EdgeInsets.symmetric(horizontal: 8, vertical: 12),
-              child: Icon(FluentIcons.re_order_24_regular),
+              child: SizedBox.square(dimension: 24),
+            )
+          else
+            ReorderableDragStartListener(
+              index: index,
+              child: const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+                child: Icon(FluentIcons.re_order_24_regular),
+              ),
             ),
-          ),
           Expanded(
             child: Text(
               badge.toLocale(context),

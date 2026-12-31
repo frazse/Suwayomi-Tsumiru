@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../constants/app_sizes.dart';
 import '../../../../routes/navigation.dart';
 import '../../../../routes/router_config.dart';
+import '../../../../utils/cover_decode_image.dart';
 import '../../../../utils/extensions/custom_extensions.dart';
 import '../../../library/presentation/library/controller/library_manga_list.dart';
 import '../../data/recommendations/recommendation_provider.dart';
@@ -32,34 +33,46 @@ class RecommendationCard extends HookConsumerWidget {
   final Recommendation rec;
   final double width;
 
-  Future<void> _open(BuildContext context, WidgetRef ref) async {
-    MangaDto? match;
+  Future<void> _open(BuildContext context, ObjectRef<bool> opening) async {
+    if (opening.value) return;
+    opening.value = true;
     try {
-      match = matchLibraryRecommendation(
-        rec.title,
-        await ref.read(libraryMangaListProvider.future),
-      );
-    } catch (_) {
-      match = null;
-    }
-    if (!context.mounted) return;
-    if (match != null) {
-      MangaRoute(mangaId: match.id).push(context);
-    } else {
-      openGlobalSearch(context, query: rec.title, fromSuggestion: true);
+      MangaDto? match;
+      final container = ProviderScope.containerOf(context, listen: false);
+      try {
+        match = matchLibraryRecommendation(
+          rec.title,
+          await awaitLibraryMangaList(container),
+        );
+      } catch (_) {
+        match = null;
+      }
+      if (!context.mounted || !(ModalRoute.of(context)?.isCurrent ?? false)) {
+        return;
+      }
+      if (match != null) {
+        MangaRoute(mangaId: match.id).push(context);
+      } else {
+        openGlobalSearch(context, query: rec.title, fromSuggestion: true);
+      }
+      // go_router shows the pushed page on the next frame.
+      await WidgetsBinding.instance.endOfFrame;
+    } finally {
+      opening.value = false;
     }
   }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final hovered = useState(false);
+    final opening = useRef(false);
     final cs = context.colorScheme;
     return SizedBox(
       width: width,
       child: InkWell(
         onHover: (value) => hovered.value = value,
         borderRadius: KBorderRadius.r8.radius,
-        onTap: () => _open(context, ref),
+        onTap: () => _open(context, opening),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
@@ -73,8 +86,18 @@ class RecommendationCard extends HookConsumerWidget {
                   fit: StackFit.expand,
                   children: [
                     if (rec.coverUrl != null)
-                      Image.network(
-                        rec.coverUrl!,
+                      Image(
+                        image: CoverDecodeImage(
+                          NetworkImage(rec.coverUrl!),
+                          width: coverDecodeBucket(
+                            width,
+                            MediaQuery.devicePixelRatioOf(context),
+                          ),
+                          height: coverDecodeBucket(
+                            width * 1.5,
+                            MediaQuery.devicePixelRatioOf(context),
+                          ),
+                        ),
                         fit: BoxFit.cover,
                         errorBuilder: (_, _, _) =>
                             ColoredBox(color: cs.surfaceContainerHighest),
@@ -96,7 +119,7 @@ class RecommendationCard extends HookConsumerWidget {
                       color: Colors.transparent,
                       child: InkWell(
                         onHover: (value) => hovered.value = value,
-                        onTap: () => _open(context, ref),
+                        onTap: () => _open(context, opening),
                         borderRadius: KBorderRadius.r8.radius,
                       ),
                     ),

@@ -15,6 +15,7 @@ import '../../../constants/enum.dart';
 import '../../../global_providers/global_providers.dart';
 import '../../../utils/crash/diagnostics.dart';
 import '../../../utils/platform/is_android_native.dart';
+import '../../../utils/platform/supports_local_notifications.dart';
 import '../../auth/data/auth_credentials_store.dart';
 import '../../migration/controller/bulk_migration_providers.dart';
 import '../../notifications/controller/notifications_controller.dart';
@@ -30,12 +31,14 @@ import '../../offline/data/offline_download_providers.dart';
 import '../../offline/data/offline_repository.dart';
 import '../../offline/data/offline_runtime_storage.dart';
 import '../../offline/data/offline_server_identity_repository.dart';
+import '../../offline/data/offline_storage_location.dart';
 import '../../offline/data/server_reachability.dart';
 import '../../settings/presentation/server/widget/client/server_url_tile/server_url_tile.dart';
 import '../domain/account_access.dart';
 import 'account_bootstrap.dart';
 import 'account_providers.dart';
 import 'account_session_storage.dart';
+import 'subscription_socket_idle.dart';
 
 class AccountSessionStartup {
   AccountSessionStartup(this.container)
@@ -47,6 +50,7 @@ class AccountSessionStartup {
   final bool Function() _sessionCurrent;
   final _subscriptions = <ProviderSubscription<dynamic>>[];
   AppLifecycleListener? _lifecycle;
+  SubscriptionSocketIdle? _socketIdle;
   BackgroundDownloadController? _background;
   Future<void>? _flight;
   bool _started = false;
@@ -137,8 +141,26 @@ class AccountSessionStartup {
     _lifecycle = AppLifecycleListener(
       onPause: _snapshot,
       onHide: _snapshot,
-      onResume: _retryFailedLaunch,
+      onResume: () {
+        if (_current && isAndroidNative) {
+          container.invalidate(offlineMediaStateProvider);
+          container.invalidate(androidStorageVolumesProvider);
+        }
+        _retryFailedLaunch();
+      },
     );
+    // Backgrounded, the subscription socket only pings to stay open once
+    // nothing needs it; pausing it spares the radio.
+    if (isAndroidNative) {
+      _socketIdle = SubscriptionSocketIdle(
+        container,
+        // Until the launch steps succeed the catch-up has not loaded its
+        // saved state, and the retry that runs them catches up itself.
+        runCatchUp: () async {
+          if (_current && _initialized) await runKeepRuleCatchUp(container);
+        },
+      )..start();
+    }
     return _request(restoreUnbound: false);
   }
 
@@ -268,7 +290,7 @@ class AccountSessionStartup {
       _deferredAgain = true;
       return;
     }
-    if (isAndroidNative) {
+    if (supportsLocalNotifications) {
       try {
         await container.read(notificationsControllerProvider).sync();
       } catch (error) {
@@ -531,7 +553,7 @@ class AccountSessionStartup {
   }
 
   void _syncNotifications() {
-    if (!isAndroidNative || !_current) return;
+    if (!supportsLocalNotifications || !_current) return;
     unawaited(
       Future<void>.sync(
         () => container.read(notificationsControllerProvider).sync(),
@@ -570,6 +592,7 @@ class AccountSessionStartup {
     }
     _subscriptions.clear();
     _lifecycle?.dispose();
+    _socketIdle?.dispose();
     _background?.dispose();
     if (_catchupStarted) detachChapterCatchUp();
   }

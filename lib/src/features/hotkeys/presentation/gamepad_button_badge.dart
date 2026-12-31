@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../constants/db_keys.dart';
 import '../../../global_providers/global_providers.dart';
+import '../../../utils/theme/brand.dart';
 
 /// Standard handheld/console gamepad button glyphs shown as contextual UI prompts.
 enum GamepadButton {
@@ -147,12 +148,12 @@ class GamepadButtonBadge extends ConsumerWidget {
 
     final cs = Theme.of(context).colorScheme;
     final bgColor = onAccent
-        ? Colors.black.withValues(alpha: 0.28)
+        ? OnImage.shadow.withValues(alpha: 0.28)
         : cs.surfaceContainerHighest;
     final borderColor = onAccent
-        ? Colors.white.withValues(alpha: 0.55)
+        ? OnImage.text.withValues(alpha: 0.55)
         : cs.outlineVariant.withValues(alpha: 0.85);
-    final fgColor = onAccent ? Colors.white : cs.onSurface;
+    final fgColor = onAccent ? OnImage.text : cs.onSurface;
 
     final double height = compact ? 15 : 19;
     final double fontSize = compact ? 8.5 : 10.5;

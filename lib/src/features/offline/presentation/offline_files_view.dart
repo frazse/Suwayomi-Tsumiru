@@ -32,6 +32,7 @@ import 'keep_rule_picker.dart';
 import 'offline_action_confirmations.dart';
 import 'offline_series_chapters_screen.dart';
 import 'offline_settings_format.dart';
+import 'offline_storage_location_widgets.dart';
 
 typedef _SeriesRow = OfflineSeriesEntry;
 
@@ -104,7 +105,13 @@ class OfflineFilesView extends HookConsumerWidget {
     }
 
     if (series.isEmpty) {
-      return Emoticons(title: context.l10n.offlineNoFiles);
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const OfflineStorageMissingBanner(showSettingsAction: true),
+          Expanded(child: Emoticons(title: context.l10n.offlineNoFiles)),
+        ],
+      );
     }
 
     List<_SeriesRow> selectedRows() =>
@@ -213,6 +220,9 @@ class OfflineFilesView extends HookConsumerWidget {
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
+                        const OfflineStorageMissingBanner(
+                          showSettingsAction: true,
+                        ),
                         const DownloadStallBanner(),
                         if (desktop && !selecting)
                           Padding(
@@ -300,6 +310,7 @@ class OfflineFilesView extends HookConsumerWidget {
                           fallbackImageUrl: s.manga.thumbnailUrl,
                           coverVersion: s.manga.coverVersion,
                           fallbackCoverVersion: s.manga.thumbnailUrlLastFetched,
+                          size: const Size(40, 56),
                           fit: BoxFit.cover,
                         ),
                       ),
@@ -844,6 +855,7 @@ class _OfflineDesktopRow extends HookWidget {
                       coverVersion: entry.manga.coverVersion,
                       fallbackCoverVersion:
                           entry.manga.thumbnailUrlLastFetched,
+                      size: const Size(36, 50),
                       fit: BoxFit.cover,
                     ),
                   ),

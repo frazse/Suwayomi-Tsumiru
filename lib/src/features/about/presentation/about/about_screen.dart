@@ -19,16 +19,19 @@ import '../../../../routes/router_config.dart';
 import '../../../../utils/extensions/custom_extensions.dart';
 import '../../../../utils/launch_url_in_web.dart';
 import '../../../../utils/misc/toast/toast.dart';
+import '../../../../utils/platform/web_auth_mode.dart';
 import '../../../../widgets/compact_switch.dart';
 import '../../../../widgets/desktop/desktop_top_bar.dart';
 import '../../../../widgets/shell/detail_navigation_shell_screen.dart';
 import '../../../../widgets/tsumiru_logo.dart';
+import '../../../../widgets/web_get_apps.dart';
 import '../../../settings/presentation/settings/settings_pane_scope.dart';
 import '../../../settings/search/settings_search_registry.dart';
 import '../../../settings/widgets/settings_group_card/settings_group_card.dart';
 import '../../data/about_repository.dart';
 import '../../data/app_update.dart';
 import '../../data/hosted_web_update.dart';
+import '../../data/macos_app_updater.dart';
 import '../../domain/about/about_dto.dart';
 import '../../domain/server_update/server_update.dart';
 import 'controllers/about_controller.dart';
@@ -232,14 +235,24 @@ class AboutScreen extends HookConsumerWidget {
                           ),
                           onTap: serverHosted
                               ? () => const ServerSettingsRoute().push(context)
-                              : () => checkForUpdate(
-                                  title: packageInfo.appName,
-                                  context: context,
-                                  updateCallback: ref
-                                      .read(aboutRepositoryProvider)
-                                      .checkUpdate,
-                                  toast: toast,
-                                ),
+                              : () async {
+                                  final nativeUpdater = ref.read(
+                                    macOSAppUpdaterProvider,
+                                  );
+                                  if (nativeUpdater.isAvailable &&
+                                      await nativeUpdater.checkForUpdates()) {
+                                    return;
+                                  }
+                                  if (!context.mounted) return;
+                                  await checkForUpdate(
+                                    title: packageInfo.appName,
+                                    context: context,
+                                    updateCallback: ref
+                                        .read(aboutRepositoryProvider)
+                                        .checkUpdate,
+                                    toast: toast,
+                                  );
+                                },
                         ),
                       if (!isGooglePlayBuild && !serverHosted)
                         SettingsHighlightTarget(
@@ -250,10 +263,22 @@ class AboutScreen extends HookConsumerWidget {
                             value: ref
                                 .watch(checkForUpdatesOnLaunchProvider)
                                 .ifNull(true),
-                            onChanged: ref
-                                .read(checkForUpdatesOnLaunchProvider.notifier)
-                                .update,
+                            onChanged: (value) async {
+                              ref
+                                  .read(
+                                    checkForUpdatesOnLaunchProvider.notifier,
+                                  )
+                                  .update(value);
+                              await ref
+                                  .read(macOSAppUpdaterProvider)
+                                  .setAutomaticChecks(value);
+                            },
                           ),
+                        ),
+                      if (ref.watch(isWebProvider))
+                        ListTile(
+                          title: Text(context.l10n.getApps),
+                          onTap: () => showWebGetAppsSheet(context),
                         ),
                       ListTile(
                         title: Text(context.l10n.privacyPolicy),

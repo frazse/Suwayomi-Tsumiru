@@ -7,7 +7,7 @@
 #
 # Release stays a DRAFT until complete: every platform attaches its artifact to
 # a draft release, and the separate `publish` job flips it to published only
-# after all six builds succeed. A failed platform leaves the release a draft.
+# after all release builds succeed. A failed build leaves the release a draft.
 # So the release is never public with missing artifacts.
 #
 # Maintainer flow for a release (e.g. v0.7.2):
@@ -36,6 +36,9 @@ on:
 
 env:
   pkg_name: tsumiru
+  FDROID_RELEASE_REPO: tsumiru-app/fdroid-releases
+  # Sparkle EdDSA public key (not secret).
+  SPARKLE_PUBLIC_KEY: "bdrSqdmfis1vnHIklj0BcRGmMCIDdhX9Yk+fyDslCuo="
 
 jobs:
   build:
@@ -78,6 +81,7 @@ jobs:
         shell: bash
         run: |
           tag_ver="${GITHUB_REF_NAME#v}"
+          tag_ver="${tag_ver%%-*}"
           pubspec_ver="$(grep -m1 '^version:' pubspec.yaml | sed -E 's/version:[[:space:]]*([0-9]+\.[0-9]+\.[0-9]+).*/\1/')"
           if [ "$tag_ver" != "$pubspec_ver" ]; then
             echo "::error::Tag $GITHUB_REF_NAME (version $tag_ver) does not match pubspec.yaml version $pubspec_ver"
@@ -90,6 +94,7 @@ jobs:
           flutter-version-file: .fvmrc
           channel: stable
           cache: true
+          pub-cache: true
 
       - name: Set up Java (Android)
         if: matrix.target == 'android'
@@ -99,6 +104,7 @@ jobs:
           # AGP 9 lint calls Java 21 APIs; on 17 it dies with
           # NoSuchMethodError while analysing plugin sources.
           java-version: "21"
+          cache: gradle
 
       - name: Install Linux build deps
         if: matrix.target == 'linux'
@@ -110,7 +116,7 @@ jobs:
           sudo apt-get $opts install -y --no-install-recommends \
             clang cmake ninja-build pkg-config \
             libgtk-3-dev libx11-dev libblkid-dev liblzma-dev \
-            libsecret-1-dev libjsoncpp-dev libavif-dev
+            libsecret-1-dev libjsoncpp-dev libavif-dev libturbojpeg0-dev libwebp-dev
           # libsecret + jsoncpp are required by flutter_secure_storage_linux
           # (used by the simple_login / ui_login credential store).
 
@@ -203,6 +209,23 @@ jobs:
             build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk \
             build/app/outputs/flutter-apk/app-x86_64-release.apk
 
+      - name: Configure Sparkle feed (macOS)
+        if: matrix.target == 'macos'
+        shell: bash
+        env:
+          MACOS_SPARKLE_PRIVATE_KEY: ${{ secrets.MACOS_SPARKLE_PRIVATE_KEY }}
+        run: |
+          if [ -n "$MACOS_SPARKLE_PRIVATE_KEY" ]; then
+            # `//` starts a comment in xcconfig, so the feed URL's `https://` is escaped as `https:/$()/`.
+            mkdir -p macos/Flutter/ephemeral
+            printf 'SPARKLE_FEED_URL = %s\nSPARKLE_PUBLIC_KEY = %s\n' \
+              'https:/$()/github.com/Suwayomi/Suwayomi-Tsumiru/releases/latest/download/appcast.xml' \
+              "$SPARKLE_PUBLIC_KEY" > macos/Flutter/ephemeral/Sparkle.xcconfig
+            echo "SPARKLE_CONFIGURED=1" >> "$GITHUB_ENV"
+          else
+            echo "Sparkle feed not configured; macOS build ships without in-app updates"
+          fi
+
       - name: Build ${{ matrix.target }}
         # Linux is built by fastforge in the AppImage step below (and by the Flatpak workflow).
         # iOS needs --no-codesign and Windows passes TSUMIRU_SELF_UPDATE, handled below.
@@ -283,6 +306,12 @@ jobs:
             echo "::error::libavif runtime closure missing from the Linux build"
             find build/linux -iname '*.so' 2>/dev/null | head; exit 1
           fi
+          turbojpeg_lib="$(find build/linux -name 'libturbojpeg.so.*' | head -1)"
+          webp_lib="$(find build/linux -name 'libwebp.so.*' | head -1)"
+          if [ -z "$turbojpeg_lib" ] || [ -z "$webp_lib" ]; then
+            echo "::error::libturbojpeg or libwebp runtime closure missing from the Linux build (turbojpeg=$turbojpeg_lib webp=$webp_lib)"
+            find build/linux -iname '*.so' 2>/dev/null | head; exit 1
+          fi
           echo "Bundled AVIF: $avif_shim + $avif_lib"
           # Collect the AppImage into dist/ with our release naming.
           mkdir -p dist
@@ -313,9 +342,23 @@ jobs:
       - name: Package macOS
         if: matrix.target == 'macos'
         shell: bash
+        env:
+          MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_API_KEY_P8_BASE64: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
         run: |
           mkdir -p dist
           APP=$(find build/macos/Build/Products/Release -maxdepth 1 -name "*.app" | head -1)
+          if [ "${SPARKLE_CONFIGURED:-}" = 1 ]; then
+            feed="$(/usr/libexec/PlistBuddy -c 'Print :SUFeedURL' "$APP/Contents/Info.plist")"
+            want="https://github.com/Suwayomi/Suwayomi-Tsumiru/releases/latest/download/appcast.xml"
+            if [ "$feed" != "$want" ]; then
+              echo "::error::SUFeedURL is '$feed', want '$want'"
+              exit 1
+            fi
+          fi
           # Guard: the SQLite native lib must be bundled inside the app. On macOS
           # it ships as a code-asset framework (sqlite3.framework), not a loose
           # dylib. Absence is the error-126 DB-open crash we shipped on Windows
@@ -348,7 +391,173 @@ jobs:
               check_archs "$binary"
             fi
           done < <(find "$APP/Contents/Frameworks" -type f -print0)
+          if [ -z "$MACOS_CERTIFICATE_P12_BASE64" ]; then
+            case "$GITHUB_REF" in
+              refs/tags/*)
+                echo "::error::MACOS_CERTIFICATE_P12_BASE64 is not set; Developer ID signing is required for tagged releases"
+                exit 1
+                ;;
+            esac
+            echo "::warning::MACOS_CERTIFICATE_P12_BASE64 is not set; shipping an ad-hoc signed macOS build"
+          else
+            umask 077
+            missing=""
+            [ -n "$MACOS_CERTIFICATE_PASSWORD" ] || missing="$missing MACOS_CERTIFICATE_PASSWORD"
+            [ -n "$APPLE_API_KEY_P8_BASE64" ] || missing="$missing APPLE_API_KEY_P8_BASE64"
+            [ -n "$APPLE_API_KEY_ID" ] || missing="$missing APPLE_API_KEY_ID"
+            [ -n "$APPLE_API_ISSUER_ID" ] || missing="$missing APPLE_API_ISSUER_ID"
+            if [ -n "$missing" ]; then
+              echo "::error::Missing required signing secrets:$missing"
+              exit 1
+            fi
+            KC="$RUNNER_TEMP/tsumiru-signing.keychain-db"
+            KCPW="$(uuidgen)"
+            P12="$RUNNER_TEMP/tsumiru-devid.p12"
+            CER="$RUNNER_TEMP/DeveloperIDG2CA.cer"
+            P8="$RUNNER_TEMP/tsumiru-notary-key.p8"
+            NOTARY_ZIP="$RUNNER_TEMP/tsumiru-macos-notary.zip"
+            SUBMIT_JSON="$RUNNER_TEMP/notary-submit.json"
+            SIGN_ID="Developer ID Application: Aaron Bamblett (4752R726J6)"
+            security create-keychain -p "$KCPW" "$KC"
+            security unlock-keychain -p "$KCPW" "$KC"
+            security set-keychain-settings "$KC"
+            printf '%s' "$MACOS_CERTIFICATE_P12_BASE64" | base64 -D > "$P12"
+            security import "$P12" -k "$KC" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+            rm -f "$P12"
+            curl -fsSL --retry 3 --retry-all-errors --connect-timeout 15 --max-time 60 -o "$CER" https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer
+            echo "f16cd3c54c7f83cea4bf1a3e6a0819c8aaa8e4a1528fd144715f350643d2df3a  $CER" | shasum -a 256 -c || {
+              echo "::error::DeveloperIDG2CA.cer SHA-256 mismatch; refusing to import"
+              exit 1
+            }
+            security add-certificates -k "$KC" "$CER"
+            security set-key-partition-list -S apple-tool:,apple: -s -k "$KCPW" "$KC"
+            security list-keychains -d user -s "$KC" "$HOME/Library/Keychains/login.keychain-db"
+            while IFS= read -r -d '' item; do
+              [ -L "$item" ] && continue
+              case "$item" in
+                *.xpc|*.app)
+                  codesign --force --timestamp --options runtime --preserve-metadata=entitlements --keychain "$KC" --sign "$SIGN_ID" "$item"
+                  continue
+                  ;;
+                *.framework|*.dylib) ;;
+                *)
+                  [[ "$(file -b "$item")" == *Mach-O* ]] || continue
+                  ;;
+              esac
+              codesign --force --timestamp --options runtime --keychain "$KC" --sign "$SIGN_ID" "$item"
+            done < <(find "$APP/Contents/Frameworks" -depth -print0)
+            # Notarization rejects the get-task-allow entitlement Xcode adds.
+            ENTITLEMENTS="$RUNNER_TEMP/tsumiru-entitlements.plist"
+            codesign -d --entitlements - --xml "$APP" > "$ENTITLEMENTS"
+            /usr/libexec/PlistBuddy -c 'Delete :com.apple.security.get-task-allow' "$ENTITLEMENTS" || true
+            codesign --force --timestamp --options runtime --entitlements "$ENTITLEMENTS" --keychain "$KC" --sign "$SIGN_ID" "$APP"
+            codesign --verify --deep --strict --verbose=2 "$APP"
+            ditto -c -k --keepParent "$APP" "$NOTARY_ZIP"
+            printf '%s' "$APPLE_API_KEY_P8_BASE64" | base64 -D > "$P8"
+            chmod 600 "$P8"
+            submit_rc=0
+            if ! xcrun notarytool submit "$NOTARY_ZIP" --key "$P8" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER_ID" --wait --timeout 30m --output-format json > "$SUBMIT_JSON"; then submit_rc=1; fi
+            notarize_status="$(plutil -extract status raw -o - "$SUBMIT_JSON" 2>/dev/null || true)"
+            submission_id="$(plutil -extract id raw -o - "$SUBMIT_JSON" 2>/dev/null || true)"
+            if [ "$submit_rc" -ne 0 ] || [ "$notarize_status" != "Accepted" ]; then
+              cat "$SUBMIT_JSON" || true
+              if [ -n "$submission_id" ]; then
+                xcrun notarytool log "$submission_id" --key "$P8" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER_ID" || true
+              fi
+              echo "::error::Notarization failed with status $notarize_status (submission $submission_id)"
+              exit 1
+            fi
+            xcrun stapler staple "$APP"
+            xcrun stapler validate "$APP"
+            spctl_rc=0; assessment="$(spctl --assess --type execute -vv "$APP" 2>&1)" || spctl_rc=$?
+            echo "$assessment"
+            if [ "$spctl_rc" -ne 0 ]; then
+              echo "::error::Gatekeeper assessment failed with exit code $spctl_rc"
+              exit 1
+            fi
+            case "$assessment" in
+              *"source=Notarized Developer ID"*) ;;
+              *)
+                echo "::error::Gatekeeper assessment did not report source=Notarized Developer ID"
+                exit 1
+                ;;
+            esac
+          fi
           ditto -c -k --sequesterRsrc --keepParent "$APP" "dist/${pkg_name}-${{ github.ref_name }}-macos-universal.zip"
+
+      - name: Publish Sparkle appcast (macOS)
+        if: matrix.target == 'macos'
+        shell: bash
+        env:
+          MACOS_SPARKLE_PRIVATE_KEY: ${{ secrets.MACOS_SPARKLE_PRIVATE_KEY }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          umask 077
+          if [ "${SPARKLE_CONFIGURED:-}" != 1 ]; then
+            echo "Sparkle not configured; skipping appcast"
+            exit 0
+          fi
+          SPARKLE_BIN="macos/Pods/Sparkle/bin"
+          ZIP="dist/${pkg_name}-${{ github.ref_name }}-macos-universal.zip"
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            pre="$(gh release view "$GITHUB_REF_NAME" --json isPrerelease -q .isPrerelease)" || {
+              echo "::error::Could not read release $GITHUB_REF_NAME; refusing to publish an appcast"
+              exit 1
+            }
+            case "$pre" in
+              true) dry_run=1 ;;
+              false) dry_run=0 ;;
+              *)
+                echo "::error::Unexpected isPrerelease value '$pre' for $GITHUB_REF_NAME"
+                exit 1
+                ;;
+            esac
+          else
+            dry_run=1
+          fi
+          if [ "$dry_run" -eq 1 ]; then
+            sig="$(printf '%s' "$MACOS_SPARKLE_PRIVATE_KEY" | "$SPARKLE_BIN/sign_update" -p "$ZIP" --ed-key-file -)" || {
+              echo "::error::sign_update failed for $ZIP"
+              exit 1
+            }
+            if [ -z "$sig" ]; then
+              echo "::error::sign_update produced an empty signature for $ZIP"
+              exit 1
+            fi
+            printf '%s' "$MACOS_SPARKLE_PRIVATE_KEY" | "$SPARKLE_BIN/sign_update" --verify --ed-key-file - "$ZIP" "$sig" || {
+              echo "::error::Sparkle signature verification failed for $ZIP"
+              exit 1
+            }
+            echo "Sparkle signature verifies; appcast skipped (not a stable release)"
+          else
+            work="$(mktemp -d "$RUNNER_TEMP/sparkle-appcast.XXXXXX")"
+            cp "$ZIP" "$work/"
+            printf '%s' "$MACOS_SPARKLE_PRIVATE_KEY" | "$SPARKLE_BIN/generate_appcast" \
+              --ed-key-file - \
+              --download-url-prefix "https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/" \
+              -o dist/appcast.xml "$work"
+            # generate_appcast only warns when the app's key doesn't match, leaving the enclosure unsigned.
+            zip_name="$(basename "$ZIP")"
+            expected_url="https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/$zip_name"
+            if ! grep -q 'sparkle:edSignature=' dist/appcast.xml; then
+              echo "::error::appcast.xml has no sparkle:edSignature; the signing key does not match the app's SUPublicEDKey"
+              exit 1
+            fi
+            if ! grep -qF "$expected_url" dist/appcast.xml; then
+              echo "::error::appcast.xml missing expected enclosure URL $expected_url"
+              exit 1
+            fi
+          fi
+
+      - name: Delete macOS signing keychain
+        if: always() && matrix.target == 'macos'
+        shell: bash
+        run: |
+          security delete-keychain "$RUNNER_TEMP/tsumiru-signing.keychain-db" 2>/dev/null || true
+          rm -f "$RUNNER_TEMP/tsumiru-devid.p12"
+          rm -f "$RUNNER_TEMP/tsumiru-notary-key.p8" || true
+          rm -f "$RUNNER_TEMP/tsumiru-entitlements.plist"
+          rm -rf "$RUNNER_TEMP"/sparkle-appcast.* || true
 
       - name: Package iOS (unsigned IPA)
         if: matrix.target == 'ios'
@@ -380,6 +589,11 @@ jobs:
             throw "sqlite3 native library missing from the Windows bundle"
           }
           Write-Host "Bundled SQLite: $($sqlite.Name)"
+          if (-not (Test-Path build\windows\x64\runner\Release\tsumiru_image.dll)) {
+            Get-ChildItem build\windows\x64\runner\Release\ | Select-Object Name
+            throw "tsumiru_image.dll missing from the Windows bundle"
+          }
+          Write-Host "Bundled tsumiru_image.dll"
           Compress-Archive -Path build\windows\x64\runner\Release\* -DestinationPath "dist\${env:pkg_name}-${{ github.ref_name }}-windows-x64.zip"
 
       - name: Attach to the draft release
@@ -388,8 +602,8 @@ jobs:
         with:
           files: dist/*
           fail_on_unmatched_files: true
-          # Keep the release a DRAFT while every platform attaches. It is
-          # published only by the `publish` job below, once all six builds
+          # Keep the release a DRAFT while every build attaches. It is
+          # published only by the `publish` job below, once all release builds
           # have succeeded, so users never see a release with missing or
           # partial artifacts. action-gh-release leaves an existing release's
           # body untouched when no body is given, so notes set on the draft
@@ -398,21 +612,116 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+  build-fdroid:
+    name: Build android (F-Droid)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Verify tag matches pubspec version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          tag_ver="${GITHUB_REF_NAME#v}"
+          tag_ver="${tag_ver%%-*}"
+          pubspec_ver="$(grep -m1 '^version:' pubspec.yaml | sed -E 's/version:[[:space:]]*([0-9]+\.[0-9]+\.[0-9]+).*/\1/')"
+          if [ "$tag_ver" != "$pubspec_ver" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME (version $tag_ver) does not match pubspec.yaml version $pubspec_ver"
+            exit 1
+          fi
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version-file: .fvmrc
+          channel: stable
+          cache: true
+          pub-cache: false
+
+      - name: Set up Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: zulu
+          java-version: "21"
+          cache: gradle
+
+      - name: Build reproducible F-Droid APKs
+        run: |
+          tag_safe="${GITHUB_REF_NAME//\//-}"
+          tool/build_fdroid_apks.sh --out dist --tag "$tag_safe"
+
+      - name: Sign F-Droid APKs
+        env:
+          NEW_KEYSTORE_BASE64: ${{ secrets.NEW_KEYSTORE_BASE64 }}
+          NEW_KEYSTORE: ${{ runner.temp }}/new-keystore.p12
+          NEW_KEYSTORE_PASSWORD: ${{ secrets.NEW_KEYSTORE_PASSWORD }}
+          NEW_KEY_ALIAS: ${{ secrets.NEW_KEY_ALIAS }}
+          NEW_KEY_PASSWORD: ${{ secrets.NEW_KEY_PASSWORD }}
+          NEW_CERT_SHA256: d5f1244fdf0cf9181b7f063d908469857024221d8d31d8064850890c0814e61e
+        run: |
+          if [ -z "$NEW_KEYSTORE_BASE64" ]; then
+            case "$GITHUB_REF" in
+              refs/tags/*)
+                echo "::error::NEW_KEYSTORE_BASE64 is required for tagged releases"
+                exit 1
+                ;;
+            esac
+            echo "::warning::NEW_KEYSTORE_BASE64 is not set; skipping F-Droid APK signing"
+            exit 0
+          fi
+          tag_safe="${GITHUB_REF_NAME//\//-}"
+          umask 077
+          trap 'rm -f "$NEW_KEYSTORE"' EXIT
+          printf '%s' "$NEW_KEYSTORE_BASE64" | base64 --decode > "$NEW_KEYSTORE"
+          .github/scripts/sign-fdroid-apks.sh \
+            "dist/${pkg_name}-${tag_safe}-fdroid-armeabi-v7a.apk" \
+            "dist/${pkg_name}-${tag_safe}-fdroid-arm64-v8a.apk" \
+            "dist/${pkg_name}-${tag_safe}-fdroid-x86_64.apk"
+
+      - name: Upload F-Droid APKs to draft release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ secrets.FDROID_RELEASE_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          SOURCE_REPO: ${{ github.repository }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::FDROID_RELEASE_TOKEN is required to upload F-Droid APKs to $FDROID_RELEASE_REPO"
+            exit 1
+          fi
+          if view_err="$(gh release view "$TAG" --repo "$FDROID_RELEASE_REPO" 2>&1 >/dev/null)"; then
+            gh release upload "$TAG" dist/* --repo "$FDROID_RELEASE_REPO" --clobber
+          elif grep -qi 'release not found' <<< "$view_err"; then
+            gh release create "$TAG" dist/* \
+              --repo "$FDROID_RELEASE_REPO" \
+              --target main \
+              --draft \
+              --title "$TAG" \
+              --notes "Signed reproducible F-Droid reference APKs for [$SOURCE_REPO $TAG](https://github.com/$SOURCE_REPO/releases/tag/$TAG)."
+          else
+            echo "::error::Failed to query $FDROID_RELEASE_REPO release $TAG: $view_err"
+            exit 1
+          fi
+
   publish:
     name: Publish the release
-    # Runs only after EVERY matrix build job succeeds. If any platform fails,
-    # this job is skipped and the release stays a draft for the maintainer to
-    # fix and re-run, so an incomplete release is never made public.
-    needs: build
+    # Runs only after every matrix build job and the F-Droid job succeed. If
+    # any build fails, this job is skipped and the release stays a draft for
+    # the maintainer to fix and re-run, so an incomplete release is never made
+    # public.
+    needs: [build, build-fdroid]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - name: Publish now that all six platforms have attached
+      - name: Publish now that all builds have attached
         id: publish
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FDROID_TOKEN: ${{ secrets.FDROID_RELEASE_TOKEN }}
           REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
@@ -424,6 +733,11 @@ jobs:
             echo "::error::Release $TAG has an empty body; leaving it as a draft. Add notes, then re-run this job."
             exit 1
           fi
+          if [ -z "$FDROID_TOKEN" ]; then
+            echo "::error::FDROID_RELEASE_TOKEN is required to publish $FDROID_RELEASE_REPO $TAG; leaving both releases as drafts."
+            exit 1
+          fi
+          GH_TOKEN="$FDROID_TOKEN" gh release view "$TAG" --repo "$FDROID_RELEASE_REPO" >/dev/null
           # A draft flagged as a pre-release was marked that way deliberately:
           # publish it, but never as Latest, so updaters that ask for the
           # latest release keep pointing at the last full one. The flag also
@@ -431,9 +745,11 @@ jobs:
           pre=$(gh release view "$TAG" --repo "$REPO" --json isPrerelease -q .isPrerelease)
           echo "prerelease=$pre" >> "$GITHUB_OUTPUT"
           if [ "$pre" = "true" ]; then
+            GH_TOKEN="$FDROID_TOKEN" gh release edit "$TAG" --repo "$FDROID_RELEASE_REPO" --draft=false --prerelease
             gh release edit "$TAG" --repo "$REPO" --draft=false --prerelease
           else
-            gh release edit "$TAG" --repo "$REPO" --draft=false --latest
+            GH_TOKEN="$FDROID_TOKEN" gh release edit "$TAG" --repo "$FDROID_RELEASE_REPO" --draft=false --prerelease=false --latest
+            gh release edit "$TAG" --repo "$REPO" --draft=false --prerelease=false --latest
           fi
       # The docs site bakes release data in at build time; nudge it to rebuild
       # so tsumiru.app shows this release immediately instead of on the next

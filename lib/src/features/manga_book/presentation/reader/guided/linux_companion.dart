@@ -12,6 +12,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../../../utils/avif/avif_file_image_io.dart';
 import '../../../../../utils/desktop/gamescope_viewport.dart';
+import '../../../../../utils/theme/brand.dart';
 import '../widgets/reader_mode/infinity_continuous/tall_page_image.dart';
 import 'gamescope_companion.dart';
 
@@ -137,8 +138,8 @@ class _LinuxDualScreenCompanionState extends State<LinuxDualScreenCompanion> {
           _ => 'updateLibraryState',
         }] ??
         {};
-    final background = _color(data['backgroundColor'], Colors.black);
-    final accent = _color(data['accentColor'], Colors.indigoAccent);
+    final background = _color(data['backgroundColor'], OnImage.shadow);
+    final accent = _color(data['accentColor'], PanelColors.fallbackAccent);
     final scheme = ColorScheme.fromSeed(
       seedColor: accent,
       brightness: ThemeData.estimateBrightnessForColor(background),

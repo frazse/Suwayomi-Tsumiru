@@ -38,6 +38,7 @@ abstract class MigrationOption with _$MigrationOption {
     @Default(false) bool migrateTracking,
     @Default(false) bool deleteOldDownloads,
     @Default(true) bool deleteSource,
+    @Default(0) int acceptedUnmatched,
     // Preserve target tracker records unless overwrite is explicitly selected.
     @Default(false) bool overwriteExistingTracking,
   }) = _MigrationOption;
@@ -105,6 +106,7 @@ abstract class MangaSearchResult with _$MangaSearchResult {
 abstract class MigrationRouteData with _$MigrationRouteData {
   const factory MigrationRouteData({
     required Fragment$MangaDto sourceManga,
+    List<String>? targetSourceIds,
   }) = _MigrationRouteData;
 }
 
@@ -125,6 +127,7 @@ abstract class MigrationBulkRunData with _$MigrationBulkRunData {
     @Default(false) bool hideWithoutUpdates,
     @Default(false) bool deepSearch,
     String? extraSearchQuery,
+    Fragment$MangaDto? initialTarget,
   }) = _MigrationBulkRunData;
 }
 

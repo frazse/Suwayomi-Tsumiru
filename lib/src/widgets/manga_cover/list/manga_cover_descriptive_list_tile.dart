@@ -27,8 +27,11 @@ class MangaCoverDescriptiveListTile extends StatefulWidget {
     this.onPressed,
     this.onCoverPressed,
     this.onLongPress,
+    this.onSecondaryTapAt,
     this.onContinueReading,
     this.onTitleClicked,
+    this.onAuthorClicked,
+    this.onAuthorCopied,
     this.showBadges = true,
     this.showCountBadges = true,
     this.selected = false,
@@ -45,10 +48,13 @@ class MangaCoverDescriptiveListTile extends StatefulWidget {
   final VoidCallback? onPressed;
   final VoidCallback? onCoverPressed;
   final VoidCallback? onLongPress;
+  final ValueChanged<Offset>? onSecondaryTapAt;
 
   /// Non-null adds a button opening the next unread chapter.
   final VoidCallback? onContinueReading;
   final ValueChanged<String?>? onTitleClicked;
+  final ValueChanged<String>? onAuthorClicked;
+  final ValueChanged<String>? onAuthorCopied;
   final bool selected;
   final Widget? belowStatus;
 
@@ -133,6 +139,9 @@ class _MangaCoverDescriptiveListTileState
                   WebRouteLink.handleTap(openInNewTab, widget.onPressed!);
                 },
           onLongPress: widget.onLongPress,
+          onSecondaryTapDown: widget.onSecondaryTapAt == null
+              ? null
+              : (details) => widget.onSecondaryTapAt!(details.globalPosition),
           child: Padding(
             padding: const EdgeInsets.all(kListTilePadding),
             child: Row(
@@ -180,9 +189,17 @@ class _MangaCoverDescriptiveListTileState
                         ),
                         Gap(8),
                         InkWell(
-                          onTap: widget.onTitleClicked != null &&
+                          onTap: widget.onAuthorClicked != null &&
                               widget.manga.author.isNotBlank
-                              ? () => widget.onTitleClicked!(widget.manga.author)
+                              ? () => widget.onAuthorClicked!(widget.manga.author!)
+                              : null,
+                          onLongPress: widget.onAuthorCopied != null &&
+                              widget.manga.author.isNotBlank
+                              ? () => widget.onAuthorCopied!(widget.manga.author!)
+                              : null,
+                          onSecondaryTap: widget.onAuthorCopied != null &&
+                              widget.manga.author.isNotBlank
+                              ? () => widget.onAuthorCopied!(widget.manga.author!)
                               : null,
                           child: Text(
                             widget.manga.author ?? context.l10n.unknownAuthor,

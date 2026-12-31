@@ -5,16 +5,19 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 import 'package:graphql/client.dart';
+import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../../../global_providers/global_providers.dart';
 import '../../../../graphql/__generated__/schema.graphql.dart';
 import '../../../../utils/extensions/custom_extensions.dart';
+import '../../../../utils/webui_meta/webui_chapter_filter_meta.dart';
 import '../../../../utils/webui_meta/webui_meta_codec.dart';
 import '../../../../utils/webui_meta/webui_meta_repository.dart';
 import '../../../library/domain/category/category_model.dart';
 import '../../../offline/data/offline_database.dart';
 import '../../../offline/data/offline_repository.dart';
+import '../../../offline/data/webui_chapter_sort_meta.dart';
 import '../../domain/chapter/chapter_model.dart';
 import '../../domain/chapter_batch/chapter_batch_model.dart';
 import '../../domain/chapter_page/chapter_page_model.dart';
@@ -24,10 +27,53 @@ import './__generated__/query.graphql.dart';
 
 part 'manga_book_repository.g.dart';
 
+typedef ConfirmedChapterReadState = ({bool isRead, int lastPageRead});
+
+typedef ConfirmedChapterReadUpdate = ({
+  int revision,
+  Map<int, ConfirmedChapterReadState> chapters,
+});
+
+const _kMaxConfirmedReadHistory = 200;
+
+final confirmedChapterReadUpdatesProvider =
+    NotifierProvider<
+      ConfirmedChapterReadUpdates,
+      List<ConfirmedChapterReadUpdate>
+    >(ConfirmedChapterReadUpdates.new);
+
+class ConfirmedChapterReadUpdates
+    extends Notifier<List<ConfirmedChapterReadUpdate>> {
+  int _revision = 0;
+
+  @override
+  List<ConfirmedChapterReadUpdate> build() => const [];
+
+  void record(Map<int, ConfirmedChapterReadState> chapters) {
+    if (chapters.isEmpty) return;
+    final next = <ConfirmedChapterReadUpdate>[
+      ...state,
+      (
+        revision: ++_revision,
+        chapters: Map<int, ConfirmedChapterReadState>.unmodifiable(chapters),
+      ),
+    ];
+    state = next.length > _kMaxConfirmedReadHistory
+        ? next.sublist(next.length - _kMaxConfirmedReadHistory)
+        : next;
+  }
+}
+
 class MangaBookRepository {
-  const MangaBookRepository(this.client, {this.readOfflineDb});
+  const MangaBookRepository(
+    this.client, {
+    this.readOfflineDb,
+    this.onReadStateConfirmed,
+  });
   final GraphQLClient client;
   final OfflineDatabase? Function()? readOfflineDb;
+  final void Function(Map<int, ConfirmedChapterReadState> chapters)?
+  onReadStateConfirmed;
 
   Future<MangaDto?> addMangaToLibrary(int mangaId) => client
       .mutate$UpdateManga(
@@ -83,13 +129,24 @@ class MangaBookRepository {
     }
   }
 
-  Future<void> modifyBulkChapters(ChapterBatch batch) => client
-      .mutate$UpdateChapters(
-        Options$Mutation$UpdateChapters(
-          variables: Variables$Mutation$UpdateChapters(input: batch),
-        ),
-      )
-      .getData((data) {});
+  Future<void> modifyBulkChapters(ChapterBatch batch) async {
+    final updated = await client
+        .mutate$UpdateChapters(
+          Options$Mutation$UpdateChapters(
+            variables: Variables$Mutation$UpdateChapters(input: batch),
+          ),
+        )
+        .getData((data) => data.updateChapters?.chapters);
+    if (batch.patch.isRead != null && updated != null && updated.isNotEmpty) {
+      onReadStateConfirmed?.call({
+        for (final chapter in updated)
+          chapter.id: (
+            isRead: chapter.user.isRead,
+            lastPageRead: chapter.user.lastPageRead,
+          ),
+      });
+    }
+  }
 
   Future<void> deleteChapters(List<int> chapterIds) => client
       .mutate$DeleteDownloadedChapters(
@@ -208,27 +265,42 @@ class MangaBookRepository {
   Future<void> putChapter({
     required int chapterId,
     required ChapterChange patch,
-  }) =>
-      client
-          .mutate$UpdateChapter(
-            Options$Mutation$UpdateChapter(
-              variables: Variables$Mutation$UpdateChapter(
-                input: Input$UpdateChapterInput(
-                  id: chapterId,
-                  patch: patch,
-                ),
+  }) async {
+    final updated = await client
+        .mutate$UpdateChapter(
+          Options$Mutation$UpdateChapter(
+            variables: Variables$Mutation$UpdateChapter(
+              input: Input$UpdateChapterInput(
+                id: chapterId,
+                patch: patch,
               ),
             ),
-          )
-          // Throw on failure so offline callers keep the change pending.
-          .getData((data) {});
+          ),
+        )
+        // Throw on failure so offline callers keep the change pending.
+        .getData((data) => data.updateChapter?.chapter);
+    if (patch.isRead != null && updated != null) {
+      onReadStateConfirmed?.call({
+        updated.id: (
+          isRead: updated.user.isRead,
+          lastPageRead: updated.user.lastPageRead,
+        ),
+      });
+    }
+  }
 
   Future<void> patchMangaMeta({
     required int mangaId,
     required String key,
     required dynamic value,
   }) async {
-    if (key == 'webUI_sortBy' || key == 'webUI_reverse') {
+    if ({
+      kWebUiSortByMetaKey,
+      kWebUiReverseMetaKey,
+      kWebUiUnreadMetaKey,
+      kWebUiDownloadedMetaKey,
+      kWebUiBookmarkedMetaKey,
+    }.contains(key)) {
       await WebUiMetaRepository(
         client,
         readOfflineDb: readOfflineDb,
@@ -313,7 +385,7 @@ class MangaBookRepository {
 
   Future<void> deleteMangaMetas({
     required Iterable<int> mangaIds,
-    required String key,
+    required Iterable<String> keys,
   }) async => client
       .mutate$DeleteMangaMetas(
         Options$Mutation$DeleteMangaMetas(
@@ -322,7 +394,7 @@ class MangaBookRepository {
               items: [
                 Input$DeleteMangaMetasItemInput(
                   mangaIds: mangaIds.toList(),
-                  keys: [key],
+                  keys: keys.toList(),
                 ),
               ],
             ),
@@ -332,7 +404,9 @@ class MangaBookRepository {
       .getData<Object>((data) => null)
       .then((_) async {
         for (final mangaId in mangaIds) {
-          await mirrorMangaMeta(readOfflineDb, mangaId, key);
+          for (final key in keys) {
+            await mirrorMangaMeta(readOfflineDb, mangaId, key);
+          }
         }
       });
 
@@ -387,4 +461,8 @@ class MangaBookRepository {
 MangaBookRepository mangaBookRepository(Ref ref) => MangaBookRepository(
   ref.watch(graphQlClientProvider),
   readOfflineDb: () => ref.read(offlineReadDatabaseProvider),
+  onReadStateConfirmed: (chapters) {
+    if (!ref.mounted) return;
+    ref.read(confirmedChapterReadUpdatesProvider.notifier).record(chapters);
+  },
 );

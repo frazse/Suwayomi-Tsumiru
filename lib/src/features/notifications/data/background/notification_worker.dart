@@ -28,6 +28,7 @@ import '../../../offline/data/background/background_token_record.dart';
 import '../../../offline/data/background/catchup_download_executor.dart';
 import '../../../offline/data/background/catchup_work_spec.dart';
 import '../../../offline/data/background/record_seal.dart';
+import '../../../offline/data/offline_media_storage.dart';
 import '../../domain/new_chapter_detection.dart';
 import '../local_notification_service.dart';
 import '../notification_state_store.dart';
@@ -289,7 +290,7 @@ Future<bool> runNewChapters(
           mangaId: n.mangaId,
           chapterNumber: n.chapterNumber,
           fetchedAt: n.fetchedAt,
-          hiddenByScanlatorFilter: n.hiddenByScanlatorFilter,
+          hiddenByScanlatorFilter: n.hiddenByScanlatorFilter || n.muted,
         ),
     ],
     watermark: watermark,
@@ -312,6 +313,7 @@ Future<bool> runNewChapters(
   final alreadyNotified = <int>[];
   final outOfCategoryScope = <int>[];
   final hiddenByScanlator = <int>[];
+  final muted = <int>[];
   final zeroFetchedAt = <int>[];
   for (final n in all) {
     if (n.fetchedAt == 0) zeroFetchedAt.add(n.id);
@@ -320,6 +322,8 @@ Future<bool> runNewChapters(
       alreadyNotified.add(n.id);
     } else if (allowedMangaIds != null && !allowedMangaIds.contains(n.mangaId)) {
       outOfCategoryScope.add(n.id);
+    } else if (n.muted) {
+      muted.add(n.id);
     } else if (n.hiddenByScanlatorFilter) {
       hiddenByScanlator.add(n.id);
     }
@@ -327,12 +331,14 @@ Future<bool> runNewChapters(
   if (alreadyNotified.isNotEmpty ||
       outOfCategoryScope.isNotEmpty ||
       hiddenByScanlator.isNotEmpty ||
+      muted.isNotEmpty ||
       zeroFetchedAt.isNotEmpty) {
     recordDiagnostic(
       '[${DateTime.now().toIso8601String()}] offline-notify: excluded '
       'alreadyNotified=[${alreadyNotified.join(',')}] '
       'outOfCategoryScope=[${outOfCategoryScope.join(',')}] '
       'hiddenByScanlator=[${hiddenByScanlator.join(',')}] '
+      'muted=[${muted.join(',')}] '
       'zeroFetchedAt=[${zeroFetchedAt.join(',')}]\n',
     );
   }
@@ -402,15 +408,18 @@ Future<bool> _runDownloadResolution(
   NotificationBackgroundClient client,
 ) async {
   final support = await getApplicationSupportDirectory();
+  final internalRoot = '${support.path}/offline';
+  if (!resolveOfflineMediaState(internalRoot).available) return true;
   final initialSpec = catchupStore.readSpec();
   if (initialSpec == null) return true;
-  final storagePath = initialSpec.storagePath('${support.path}/offline');
+  final storagePath = initialSpec.storagePath(internalRoot);
   final lock = BackgroundDownloadLock(File('$storagePath/.bg_lock'));
   if (!await lock.acquire('resolve')) return true;
   try {
     await catchupStore.reload();
     if (catchupStore.paused ||
         !catchupStore.matchesIdentity(config) ||
+        !resolveOfflineMediaState(internalRoot).available ||
         catchupStore.downloadPermissionPaused(config.catalogServerId!)) {
       return true;
     }

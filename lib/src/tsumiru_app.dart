@@ -18,6 +18,7 @@ import 'constants/app_constants.dart';
 import 'constants/app_sizes.dart';
 import 'constants/app_theme.dart';
 import 'features/auth/presentation/reauth_banner.dart';
+import 'features/local_server/presentation/local_server_startup_gate.dart';
 import 'features/notifications/controller/notifications_controller.dart';
 import 'features/notifications/data/background/notification_worker.dart';
 import 'features/notifications/data/local_notification_service.dart';
@@ -36,8 +37,10 @@ import 'utils/extensions/custom_extensions.dart';
 import 'utils/launch_url_in_web.dart';
 import 'utils/misc/toast/toast.dart';
 import 'utils/motion/reduce_motion.dart';
+import 'utils/platform/supports_local_notifications.dart';
 import 'utils/theme/app_theme_builder.dart';
 import 'widgets/custom_circular_progress_indicator.dart';
+import 'widgets/deferred_listenable_builder.dart';
 import 'widgets/desktop/desktop_page_frame.dart';
 import 'widgets/desktop/desktop_window_scaffold.dart';
 import 'widgets/side_inset_safe_area.dart';
@@ -52,9 +55,9 @@ class TsumiruApp extends HookConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final routes = ref.watch(routerConfigProvider);
 
-    // Initialization also drains a cold-start notification tap; Android settings are required.
+    // Initialization also drains a cold-start notification tap; Android and iOS settings are required.
     useEffect(() {
-      if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
+      if (kIsWeb || !supportsLocalNotifications) {
         return null;
       }
       bool allowed(NotificationPayload payload) =>
@@ -130,7 +133,7 @@ class TsumiruApp extends HookConsumerWidget {
             final toastWrapped = AppSystemUiPolicy(
               child: SideInsetSafeArea(child: FToastBuilder()(context, child)),
             );
-            return ScrollbarTheme(
+            final themed = ScrollbarTheme(
               data: context.windowSizeClass >= WindowSizeClass.medium
                   ? wideScreenScrollbarTheme(Theme.of(context).colorScheme)
                   : const ScrollbarThemeData(),
@@ -157,6 +160,7 @@ class TsumiruApp extends HookConsumerWidget {
                           ),
                         ),
                       ),
+                      const LocalServerStartupGate(),
                       if (sessionChanging)
                         const Scaffold(
                           body: Center(child: BusyCircularProgressIndicator()),
@@ -165,6 +169,10 @@ class TsumiruApp extends HookConsumerWidget {
                   ),
                 ),
               ),
+            );
+            return AnnotatedRegion<SystemUiOverlayStyle>(
+              value: Theme.of(context).appBarTheme.systemOverlayStyle!,
+              child: themed,
             );
           },
         ),
@@ -237,7 +245,7 @@ class _WebTitleBridge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     // Imperative pops update the delegate only; pushes also need the route-information provider.
-    return ListenableBuilder(
+    return DeferredListenableBuilder(
       listenable: Listenable.merge([
         routes.routerDelegate,
         routes.routeInformationProvider,

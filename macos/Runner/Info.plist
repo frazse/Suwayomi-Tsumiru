@@ -30,6 +30,12 @@
 	<string>MainMenu</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
+	<key>SUFeedURL</key>
+	<string>$(SPARKLE_FEED_URL)</string>
+	<key>SUPublicEDKey</key>
+	<string>$(SPARKLE_PUBLIC_KEY)</string>
+	<key>SUEnableAutomaticChecks</key>
+	<false/>
 	<key>CFBundleLocalizations</key>
 	<array>
 		<string>ar</string>
@@ -56,6 +62,17 @@
 		<string>pt-BR</string>
 		<string>ta</string>
 		<string>zh-Hant</string>
+	</array>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>tsumiru</string>
+			</array>
+		</dict>
 	</array>
 </dict>
 </plist>

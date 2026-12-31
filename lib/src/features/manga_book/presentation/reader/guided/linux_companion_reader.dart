@@ -13,13 +13,13 @@ class _PageSize extends StatefulWidget {
 }
 
 class _PageSizeState extends State<_PageSize> {
-  late Future<Size> _size = tallPageIntrinsicSize(widget.path);
+  late Future<Size> _size = tallPageIntrinsicSize(widget.path).then((info) => info?.size ?? Size.zero);
 
   @override
   void didUpdateWidget(covariant _PageSize oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.path != widget.path) {
-      _size = tallPageIntrinsicSize(widget.path);
+      _size = tallPageIntrinsicSize(widget.path).then((info) => info?.size ?? Size.zero);
     }
   }
 
@@ -82,7 +82,7 @@ class _ReaderImage extends StatelessWidget {
                     cacheKey: path,
                     filePath: () async => path,
                     limit: 4096,
-                    cutToScreens: true,
+                    cropBorders: false,
                     visibleSourceRows: visibleSourceRows,
                     crossAxisExtent: width,
                     horizontal: false,
@@ -195,7 +195,7 @@ class _PagedOverviewState extends State<_PagedOverview> {
             fit: StackFit.expand,
             children: [
               if (widget.blackout)
-                const ColoredBox(color: Colors.black)
+                const ColoredBox(color: OnImage.shadow)
               else ...[
                 if (path.isNotEmpty)
                   _PageSize(
@@ -273,7 +273,7 @@ class _PagedOverviewState extends State<_PagedOverview> {
                 const Positioned(top: 8, right: 8, child: _ReaderStatus()),
                 if (widget.dimmed)
                   const IgnorePointer(
-                    child: ColoredBox(color: Color(0xaf000000)),
+                    child: ColoredBox(color: PanelColors.labelSurface),
                   ),
                 if (count > 0)
                   Positioned(
@@ -304,7 +304,7 @@ class _PagedOverviewState extends State<_PagedOverview> {
                               onPressed: _cycleDisplay,
                               icon: Icon(
                                 Icons.dark_mode,
-                                color: widget.dimmed ? Colors.amber : null,
+                                color: widget.dimmed ? PanelColors.dimmed : null,
                                 size: 18,
                               ),
                             ),
@@ -347,7 +347,7 @@ class _PanelOverlay extends CustomPainter {
         ..fillType = PathFillType.evenOdd
         ..addRect(Offset.zero & size)
         ..addRect(selected),
-      Paint()..color = const Color(0x91000000),
+      Paint()..color = PanelColors.panelShade,
     );
     final border = Paint()..style = PaintingStyle.stroke;
     for (var i = 0; i < rects.length; i++) {
@@ -372,13 +372,13 @@ class _PanelOverlay extends CustomPainter {
         canvas.drawCircle(
           position,
           9,
-          Paint()..color = i == active ? accent : const Color(0xaa141622),
+          Paint()..color = i == active ? accent : PanelColors.inactive,
         );
         final number = TextPainter(
           text: TextSpan(
             text: '${i + 1}',
             style: const TextStyle(
-              color: Colors.white,
+              color: OnImage.text,
               fontSize: 11,
               fontWeight: FontWeight.bold,
             ),
@@ -409,13 +409,13 @@ class _ReaderPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) => DecoratedBox(
     decoration: BoxDecoration(
-      color: const Color(0xd7121420),
+      color: PanelColors.statusSurface,
       borderRadius: BorderRadius.circular(24),
     ),
     child: Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
       child: DefaultTextStyle.merge(
-        style: const TextStyle(color: Colors.white, fontSize: 12),
+        style: const TextStyle(color: OnImage.text, fontSize: 12),
         child: child,
       ),
     ),
@@ -481,7 +481,7 @@ class _ReaderStatusState extends State<_ReaderStatus> {
               Icon(
                 _charging ? Icons.battery_charging_full : Icons.battery_full,
                 size: 14,
-                color: Colors.white,
+                color: OnImage.text,
               ),
             ],
           ],

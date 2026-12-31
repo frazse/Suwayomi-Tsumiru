@@ -78,7 +78,7 @@ void main() {
     expect(browserFollows, isTrue);
   });
 
-  test('CSRF login sends the form session and returns the rotated session', () async {
+  test('a login with a rotating form token keeps the new session', () async {
     final methods = <String>[];
     final mock = MockClient((request) async {
       methods.add(request.method);
@@ -128,7 +128,10 @@ void main() {
   test('a rejected login and an unexpected status are distinct failures', () async {
     final auth = MockClient(
       (request) async =>
-          http.Response('<html>Invalid username or password</html>', 200),
+          http.Response(
+            '<input type="text" name="user"/><input type="password" name="pass"/>',
+            200,
+          ),
     );
     await expectLater(
       SimpleLoginClient(

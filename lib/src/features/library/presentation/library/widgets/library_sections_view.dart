@@ -22,10 +22,12 @@ import '../../../../manga_book/data/updates/updates_repository.dart';
 import '../../../../manga_book/domain/manga/manga_model.dart';
 import '../../../../offline/data/server_reachability.dart';
 import '../../../../settings/presentation/appearance/widgets/eink_mode/eink_mode_settings.dart';
+import '../../category/controller/edit_category_controller.dart';
 import '../controller/category_library_options.dart';
 import '../controller/library_controller.dart';
 import '../controller/library_grouping.dart';
 import '../controller/library_manga_list.dart';
+import 'library_manga_cover_menu.dart';
 import 'library_manga_grid_view.dart';
 
 typedef LibrarySection = ({int id, String name});
@@ -154,6 +156,7 @@ class _ScrollLibrarySectionsView extends HookConsumerWidget {
               .fetchUpdates()
               .catchError((Object _) {}),
         );
+        ref.invalidate(categoryControllerProvider);
         ref.invalidate(libraryMangaListProvider);
         await ref.read(libraryMangaListProvider.future);
       },
@@ -240,6 +243,17 @@ class _Section extends ConsumerWidget {
             mangaId: manga.id,
             categoryId: byCategory ? section.id : null,
           ).push(context),
+          onSecondaryTapAt: (manga, point) => showLibraryMangaCoverMenu(
+            context: context,
+            ref: ref,
+            point: point,
+            manga: manga,
+            onOpen: () => MangaRoute(
+              mangaId: manga.id,
+              categoryId: byCategory ? section.id : null,
+            ).push(context),
+            refresh: () => ref.invalidate(libraryMangaListProvider),
+          ),
           linkLocationFor: (manga) => MangaRoute(
             mangaId: manga.id,
             categoryId: byCategory ? section.id : null,
@@ -438,6 +452,17 @@ class _EinkLibrarySectionsView extends HookConsumerWidget {
                     mangaId: manga.id,
                     categoryId: byCategory ? run.id : null,
                   ).push(context),
+                  onSecondaryTapAt: (manga, point) => showLibraryMangaCoverMenu(
+                    context: context,
+                    ref: ref,
+                    point: point,
+                    manga: manga,
+                    onOpen: () => MangaRoute(
+                      mangaId: manga.id,
+                      categoryId: byCategory ? run.id : null,
+                    ).push(context),
+                    refresh: () => ref.invalidate(libraryMangaListProvider),
+                  ),
                   linkLocationFor: (manga) => MangaRoute(
                     mangaId: manga.id,
                     categoryId: byCategory ? run.id : null,

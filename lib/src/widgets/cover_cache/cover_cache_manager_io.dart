@@ -10,7 +10,6 @@ import 'dart:io' as io;
 import 'package:file/file.dart' hide FileSystem;
 import 'package:file/local.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
-import 'package:flutter/services.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
@@ -20,83 +19,67 @@ import '../../utils/avif/avif_file_io.dart';
 
 export '../../utils/avif/avif_header.dart' show isAvifHeader;
 
-const _transcoderChannel = MethodChannel('tsumiru/image_transcoder');
-final _inFlightFileTranscodes = <String, Future<bool>>{};
+final _inFlightFileTranscodes = <String, Future<void>>{};
 final _failedFileTranscodes = <String, io.FileStat>{};
 
-Future<bool> _transcodeAvif(io.File file) async {
+Future<void> _transcodeAvif(io.File file, int maxPixels) async {
   final path = file.path;
   io.FileStat stat;
   try {
-    if (!await file.exists()) return true;
+    if (!await file.exists()) return;
     stat = await file.stat();
   } catch (_) {
-    return true;
+    return;
   }
   final failed = _failedFileTranscodes[path];
   if (failed != null && sameFileStat(failed, stat)) {
-    return false;
+    return;
   }
   try {
     if (!io.Platform.isAndroid) {
       if (await transcodeAvifFileToPng(file)) {
         _failedFileTranscodes.remove(path);
-        return true;
       } else {
         _failedFileTranscodes[path] = stat;
-        return false;
       }
+      return;
     }
     if (!await isAvifFile(file)) {
       _failedFileTranscodes.remove(path);
-      return true;
+      return;
     }
-    final converted = await _transcoderChannel.invokeMethod<bool>(
-      'transcodeFileToJpeg',
-      {'path': path},
-    );
-    if (converted == true) {
+    if (await transcodeAvifToJpeg(path, path, maxPixels)) {
       _failedFileTranscodes.remove(path);
-      return true;
     } else {
       _failedFileTranscodes[path] = stat;
-      return false;
     }
   } catch (_) {
     _failedFileTranscodes[path] = stat;
-    return false;
   }
 }
 
-/// Ensures [file] is transcoded out of AVIF on Android/Linux before Flutter
-/// hands it to the image decoder. Returns `false` if the file is still an
-/// untranscoded AVIF (so Android callers can avoid blocking the main thread on
-/// platform `HeifDecoderImpl`).
-Future<bool> transcodeAvifFileIfNeeded(io.File file) {
+Future<void> _transcodeAvifIfNeeded(io.File file, int maxPixels) {
   if (!io.Platform.isAndroid && !io.Platform.isLinux) {
-    return Future.value(true);
+    return Future.value();
   }
-  return transcodeAvifInFlight(file.path, () => _transcodeAvif(file));
+  return transcodeAvifInFlight(
+    file.path,
+    () => _transcodeAvif(file, maxPixels),
+  );
 }
 
 @visibleForTesting
-Future<bool> transcodeAvifInFlight(
+Future<void> transcodeAvifInFlight(
   String path,
-  Future<bool> Function() transcode,
+  Future<void> Function() transcode,
 ) {
   return _inFlightFileTranscodes[path] ??= transcode().whenComplete(() {
     _inFlightFileTranscodes.remove(path);
   });
 }
 
-Future<FileInfo> _transcodeAvifInfo(
-  FileInfo info, {
-  bool rejectUntranscodedOnAndroid = false,
-}) async {
-  final ok = await transcodeAvifFileIfNeeded(io.File(info.file.path));
-  if (!ok && rejectUntranscodedOnAndroid && io.Platform.isAndroid) {
-    throw StateError('Failed to transcode AVIF image: ${info.file.path}');
-  }
+Future<FileInfo> _transcodeAvifInfo(FileInfo info, int maxPixels) async {
+  await _transcodeAvifIfNeeded(io.File(info.file.path), maxPixels);
   return info;
 }
 
@@ -160,9 +143,9 @@ class RetryingHttpFileService extends FileService {
           return response;
         }
         try {
-          await response.content
-              .drain<void>()
-              .timeout(const Duration(seconds: 2));
+          await response.content.drain<void>().timeout(
+            const Duration(seconds: 2),
+          );
         } catch (_) {}
       } catch (error) {
         if (attempt >= retryDelays.length || !_isRetryableError(error)) {
@@ -175,6 +158,8 @@ class RetryingHttpFileService extends FileService {
 }
 
 mixin _AvifTranscodingCacheManager on CacheManager {
+  int get _maxAvifPixels;
+
   @override
   Future<FileInfo?> getFileFromCache(
     String key, {
@@ -184,7 +169,7 @@ mixin _AvifTranscodingCacheManager on CacheManager {
       key,
       ignoreMemCache: ignoreMemCache,
     );
-    return info == null ? null : await _transcodeAvifInfo(info);
+    return info == null ? null : await _transcodeAvifInfo(info, _maxAvifPixels);
   }
 
   @override
@@ -200,18 +185,7 @@ mixin _AvifTranscodingCacheManager on CacheManager {
       authHeaders: authHeaders,
       force: force,
     );
-    return _transcodeAvifInfo(info);
-  }
-
-  @override
-  Future<File> getSingleFile(
-    String url, {
-    String? key,
-    Map<String, String>? headers,
-  }) async {
-    final file = await super.getSingleFile(url, key: key, headers: headers);
-    await transcodeAvifFileIfNeeded(io.File(file.path));
-    return file;
+    return _transcodeAvifInfo(info, _maxAvifPixels);
   }
 
   @override
@@ -228,10 +202,7 @@ mixin _AvifTranscodingCacheManager on CacheManager {
       withProgress: withProgress,
     )) {
       yield response is FileInfo
-          ? await _transcodeAvifInfo(
-              response,
-              rejectUntranscodedOnAndroid: true,
-            )
+          ? await _transcodeAvifInfo(response, _maxAvifPixels)
           : response;
     }
   }
@@ -252,6 +223,9 @@ class _CoverCacheManager extends CacheManager
   _CoverCacheManager(super.config);
 
   @override
+  int get _maxAvifPixels => 16000000;
+
+  @override
   Stream<FileResponse> getFileStream(
     String url, {
     String? key,
@@ -260,10 +234,7 @@ class _CoverCacheManager extends CacheManager
   }) async* {
     final cached = await getFileFromCache(key ?? url);
     if (cached != null) {
-      yield await _transcodeAvifInfo(
-        cached,
-        rejectUntranscodedOnAndroid: true,
-      );
+      yield cached;
       return;
     }
     yield* super.getFileStream(
@@ -278,6 +249,9 @@ class _CoverCacheManager extends CacheManager
 class _ServerPageCacheManager extends CacheManager
     with _AvifTranscodingCacheManager {
   _ServerPageCacheManager(super.config);
+
+  @override
+  int get _maxAvifPixels => avifPageMaxPixels;
 }
 
 /// Package IOFileSystem layout rooted in durable application-support.

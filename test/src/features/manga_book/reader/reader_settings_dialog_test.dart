@@ -72,7 +72,6 @@ class _SheetHost extends ConsumerWidget {
             ref: ref,
             mangaId: 1,
             visibility: visibility,
-            readerPadding: padding,
           ),
           child: const Text('open'),
         ),

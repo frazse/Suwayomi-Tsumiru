@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../../../constants/db_keys.dart';
 import '../../../../../global_providers/global_providers.dart';
+import '../../../../../utils/theme/brand.dart';
 
 /// Top-screen visual highlight style for the active panel in Guided Mode.
 enum GuidedIndicatorStyle {
@@ -56,10 +57,10 @@ enum GuidedBorderThickness {
 /// Accent color choice for the top-screen Guided Mode panel border.
 enum GuidedIndicatorColor {
   theme(label: 'Theme', color: null),
-  white(label: 'White', color: Color(0xFFFFFFFF)),
-  cyan(label: 'Cyan', color: Color(0xFF22D3EE)),
-  amber(label: 'Amber', color: Color(0xFFFBBF24)),
-  red(label: 'Red', color: Color(0xFFF87171));
+  white(label: 'White', color: OnImage.text),
+  cyan(label: 'Cyan', color: PanelColors.cyan),
+  amber(label: 'Amber', color: PanelColors.amber),
+  red(label: 'Red', color: PanelColors.red);
 
   const GuidedIndicatorColor({required this.label, required this.color});
 

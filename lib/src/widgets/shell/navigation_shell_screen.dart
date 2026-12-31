@@ -20,6 +20,7 @@ import '../../constants/enum.dart';
 import '../../features/about/data/about_repository.dart';
 import '../../features/about/data/app_update.dart';
 import '../../features/about/data/hosted_web_update.dart';
+import '../../features/about/data/macos_app_updater.dart';
 import '../../features/about/data/web_update_browser.dart';
 import '../../features/about/presentation/about/controllers/about_controller.dart';
 import '../../features/about/presentation/about/widget/app_update_dialog.dart';
@@ -38,6 +39,7 @@ import '../../features/library/domain/category/category_model.dart';
 import '../../features/library/presentation/category/controller/edit_category_controller.dart';
 import '../../features/library/presentation/library/controller/library_controller.dart';
 import '../../features/library/presentation/library/controller/library_manga_list.dart';
+import '../../features/local_server/data/local_server_controller.dart';
 import '../../features/manga_book/data/downloads/downloads_repository.dart';
 import '../../features/manga_book/data/manga_book/manga_book_repository.dart';
 import '../../features/manga_book/data/updates/updates_repository.dart';
@@ -128,14 +130,20 @@ class NavigationShellScreen extends HookConsumerWidget {
     final canManage = ref
         .watch(settledAccountAccessProvider)
         .allows(Enum$UserPermission.MANAGE_SETTINGS);
+    final localServerEnabled = ref.watch(localServerEnabledProvider);
+    final localServerRunning = ref.watch(
+      localServerStateProvider.select((state) => state.isRunning),
+    );
+    final updateCheckReady = !localServerEnabled || localServerRunning;
     useEffect(() {
+      if (!updateCheckReady) return null;
       final checker = UpdateAlertChecker(
         context,
         ProviderScope.containerOf(context, listen: false),
       );
       Future.microtask(checker.start);
       return checker.dispose;
-    }, [serverHosted, canManage]);
+    }, [serverHosted, canManage, updateCheckReady]);
     useEffect(() {
       Future.microtask(() async {
         final prefs = ref.read(sharedPreferencesProvider);
@@ -163,6 +171,7 @@ class NavigationShellScreen extends HookConsumerWidget {
     useEffect(() {
       if (!serverHosted) {
         if (isGooglePlayBuild) return null;
+        if (ref.read(macOSAppUpdaterProvider).isAvailable) return null;
         if (!ref.read(checkForUpdatesOnLaunchProvider).ifNull(true)) {
           return null;
         }
@@ -686,7 +695,9 @@ class _DualScreenLibraryBridge extends HookConsumerWidget {
                 ?.where((m) => m.id == mangaId)
                 .firstOrNull;
             if (libraryManga != null) {
-              DualScreenService.instance.reportCatchUpFocusedManga(libraryManga);
+              DualScreenService.instance.reportCatchUpFocusedManga(
+                libraryManga,
+              );
             }
           }
           final location = MangaRoute(mangaId: mangaId).location;
@@ -722,7 +733,9 @@ class _DualScreenLibraryBridge extends HookConsumerWidget {
     final active = dualScreenEnabled && dualScreenShowing;
     final inCatchUpMode =
         active && isUpdatesBranchActive && updatesCatchUpSelected;
-    final focusedManga = inCatchUpMode ? catchUpFocusedManga : libraryFocusedManga;
+    final focusedManga = inCatchUpMode
+        ? catchUpFocusedManga
+        : libraryFocusedManga;
     final libraryMangas = active
         ? ref.watch(libraryMangaListProvider).value
         : null;

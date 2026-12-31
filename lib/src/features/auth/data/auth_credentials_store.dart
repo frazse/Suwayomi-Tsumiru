@@ -9,9 +9,12 @@ import 'dart:async';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
+import '../../../constants/db_keys.dart';
+import '../../../constants/enum.dart';
 import '../../../global_providers/global_providers.dart';
 import '../../account/data/signed_out.dart';
 import '../../account/domain/account_binding.dart';
+import '../../local_server/data/local_server_controller.dart';
 import '../../settings/presentation/server/widget/credential_popup/credentials_popup.dart';
 import 'auth_session_transition.dart';
 import 'basic_auth_migration.dart';
@@ -115,7 +118,12 @@ class AuthCredentialsState {
 class AuthCredentialsStore extends _$AuthCredentialsStore {
   @override
   Future<AuthCredentialsState> build() async {
-    final vault = _vault;
+    final localServer = ref.watch(localServerEnabledProvider);
+    final vault = credentialSnapshot(
+      ref.read(secureStorageProvider),
+      ref.read(sharedPreferencesProvider),
+      localServer: localServer,
+    );
     await vault.ensureLoaded(ref.read(sharedPreferencesProvider));
     final accessToken = vault[kUiAccessTokenSecureKey];
     final refreshToken = vault[kUiRefreshTokenSecureKey];
@@ -139,6 +147,7 @@ class AuthCredentialsStore extends _$AuthCredentialsStore {
   CredentialSnapshot get _vault => credentialSnapshot(
     ref.read(secureStorageProvider),
     ref.read(sharedPreferencesProvider),
+    localServer: ref.read(localServerEnabledProvider),
   );
 
   Future<bool> _persist(Map<String, String?> changes) =>
@@ -349,18 +358,36 @@ class AuthCredentialsStore extends _$AuthCredentialsStore {
   }
 
 
-  Future<void> saveSimpleLoginCookie(String cookieValue, {int? forEpoch}) =>
+  /// The password is kept for renewal; browser-managed sessions never store one.
+  String? get simpleLoginPassword => _vault[kSimpleLoginPasswordSecureKey];
+
+  Future<void> saveSimpleLoginCookie(
+    String cookieValue, {
+    String? password,
+    int? forEpoch,
+  }) =>
       replaceCredentials(
-        (epoch) => _saveSimpleLoginCookie(cookieValue, epoch),
+        (epoch) => _saveSimpleLoginCookie(cookieValue, password, epoch),
         forEpoch: forEpoch,
       );
 
-  Future<void> _saveSimpleLoginCookie(String cookieValue, int forEpoch) =>
+  Future<void> _saveSimpleLoginCookie(
+    String cookieValue,
+    String? password,
+    int forEpoch,
+  ) =>
       _mutate(() async {
         if (forEpoch != _serverEpoch) return;
-        await _persist({kSimpleLoginCookieSecureKey: cookieValue});
+        await _persist({
+          kSimpleLoginCookieSecureKey: cookieValue,
+          kSimpleLoginPasswordSecureKey:
+              cookieValue == kBrowserManagedSimpleSession ? null : password,
+        });
         if (forEpoch != _serverEpoch) {
-          await _persist({kSimpleLoginCookieSecureKey: null});
+          await _persist({
+            kSimpleLoginCookieSecureKey: null,
+            kSimpleLoginPasswordSecureKey: null,
+          });
           return;
         }
         await ref.read(signedOutProvider.notifier).set(false);
@@ -369,10 +396,43 @@ class AuthCredentialsStore extends _$AuthCredentialsStore {
 
   Future<void> clearSimpleLoginCookie() => replaceCredentials(
     (_) => _mutate(() async {
-      await _persist({kSimpleLoginCookieSecureKey: null});
+      await _persist({
+        kSimpleLoginCookieSecureKey: null,
+        kSimpleLoginPasswordSecureKey: null,
+      });
       state = AsyncData(_current.copyWith(clearSimpleLoginCookie: true));
     }),
   );
+
+  /// Replaces only the cookie; the session epoch is unchanged, so running requests continue.
+  Future<bool> updateSimpleLoginCookie(
+    String cookieValue, {
+    required String address,
+    required String username,
+    required int forEpoch,
+  }) => _mutate(() async {
+    if (identityChanging || forEpoch != _serverEpoch) return false;
+    // The auth mode is written outside identity changes, so check it inside the queued write.
+    if ((ref.read(authTypeKeyProvider) ?? DBKeys.authType.initial) !=
+        AuthType.simpleLogin) {
+      return false;
+    }
+    _vault.prepareSignIn(address, username, kSimpleLoginCookieSecureKey);
+    final previous = _current.simpleLoginCookie;
+    await _persist({kSimpleLoginCookieSecureKey: cookieValue});
+    if (forEpoch != _serverEpoch) {
+      await _persist({kSimpleLoginCookieSecureKey: previous});
+      return false;
+    }
+    state = AsyncData(_current.copyWith(simpleLoginCookie: cookieValue));
+    return true;
+  });
+
+  Future<void> clearSimpleLoginPassword({required int forEpoch}) =>
+      _mutate(() async {
+        if (identityChanging || forEpoch != _serverEpoch) return;
+        await _persist({kSimpleLoginPasswordSecureKey: null});
+      });
 
 
   /// [forEpoch] discards or undoes writes if the server switches before persistence completes.
@@ -512,14 +572,19 @@ class AuthCredentialsStore extends _$AuthCredentialsStore {
 
 
   Future<void> clearBasicCredentials() async {
-    await clearLegacyBasicCredentials(ref.read(sharedPreferencesProvider));
+    if (!ref.read(localServerEnabledProvider)) {
+      await clearLegacyBasicCredentials(ref.read(sharedPreferencesProvider));
+    }
     await ref.read(credentialsProvider.notifier).set(null);
   }
 
   Future<void> clearAllForServerSwitch() => _mutate(() async {
     _serverEpoch++;
     _sessionEpoch++;
-    await clearLegacyBasicCredentials(ref.read(sharedPreferencesProvider));
+    final localServer = ref.read(localServerEnabledProvider);
+    if (!localServer) {
+      await clearLegacyBasicCredentials(ref.read(sharedPreferencesProvider));
+    }
     state = AsyncData(
       const AuthCredentialsState.empty().copyWith(
         sessionEpoch: _sessionEpoch,
@@ -528,8 +593,9 @@ class AuthCredentialsStore extends _$AuthCredentialsStore {
     );
     // Proxy headers describe the endpoint, not the account, so they stay.
     await _persist({
-      kLegacyPasswordSecureKey: null,
+      if (!localServer) kLegacyPasswordSecureKey: null,
       kSimpleLoginCookieSecureKey: null,
+      kSimpleLoginPasswordSecureKey: null,
       kUiAccessTokenSecureKey: null,
       kUiRefreshTokenSecureKey: null,
       kUiAccountBindingSecureKey: null,

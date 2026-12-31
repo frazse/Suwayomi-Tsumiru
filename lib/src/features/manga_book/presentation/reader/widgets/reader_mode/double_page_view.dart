@@ -6,6 +6,7 @@
 
 import 'dart:io';
 
+import 'package:fluentui_system_icons/fluentui_system_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../../../constants/enum.dart';
@@ -232,6 +233,14 @@ class _SpreadImageState extends State<_SpreadImage> {
     super.dispose();
   }
 
+  Widget _buildErrorPlaceholder(BuildContext context) => Center(
+    child: Icon(
+      FluentIcons.image_off_24_regular,
+      size: 36,
+      color: Theme.of(context).colorScheme.onSurfaceVariant,
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     if (widget.half != PageHalf.full) {
@@ -265,6 +274,7 @@ class _SpreadImageState extends State<_SpreadImage> {
             image: widget.imageProvider,
             fit: widget.fit,
             alignment: widget.alignment,
+            errorBuilder: (ctx, _, _) => _buildErrorPlaceholder(ctx),
           );
     if (widget.rotateWide && _isWide) {
       return RotatedBox(

@@ -9,11 +9,13 @@ import '../../../../routes/router_config.dart';
 import '../../../../utils/extensions/custom_extensions.dart';
 import '../../../../utils/launch_url_in_web.dart';
 import '../../../../utils/misc/toast/toast.dart';
-import '../../../../utils/platform/is_android_native.dart';
 import '../../../../utils/platform/platform_runtime.dart';
+import '../../../../utils/platform/supports_local_notifications.dart';
+import '../../../../widgets/deferred_listenable_builder.dart';
 import '../../../../widgets/desktop/desktop_window.dart';
 import '../../../account/data/account_providers.dart';
 import '../../../account/presentation/manage_users_screen.dart';
+import '../../../local_server/data/local_server_controller.dart';
 import '../../search/settings_search_registry.dart';
 import '../general/general_screen.dart';
 import '../server/server_opds_screen.dart';
@@ -37,7 +39,7 @@ class SettingsWindow extends StatelessWidget {
         Navigator.of(context).pop();
         // A desktop deep link with no previous page falls back to Library.
         if (context.usesDesktopShell &&
-            router.state.uri.path == const MoreRoute().location) {
+            router.activeUri?.path == const MoreRoute().location) {
           const LibraryRoute(categoryId: 0).go(context);
         }
         return;
@@ -45,10 +47,10 @@ class SettingsWindow extends StatelessWidget {
       const LibraryRoute(categoryId: 0).go(context);
     }
 
-    return ListenableBuilder(
+    return DeferredListenableBuilder(
       listenable: router.routerDelegate,
       builder: (context, _) {
-        final path = router.state.uri.path;
+        final path = router.activeUri?.path ?? '';
         final nested =
             path.endsWith('/edit-categories') ||
             path.endsWith('/extension-store') ||
@@ -208,7 +210,7 @@ class _SettingsWindowPageListState
         ...destinations.map(row),
       ],
     );
-    return ColoredBox(
+    return Material(
       color: cs.surfaceContainer,
       child: Column(
         children: [
@@ -236,6 +238,18 @@ class _SettingsWindowPageListState
             child: _query.trim().isNotEmpty
                 ? ListView(
                     children: [
+                      if (results.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 24),
+                          child: Center(
+                            child: Text(
+                              l.noResultsFound,
+                              style: context.textTheme.bodyMedium?.copyWith(
+                                color: cs.onSurfaceVariant,
+                              ),
+                            ),
+                          ),
+                        ),
                       for (final entry in results)
                         SettingsSearchResultRow(
                           entry: entry,
@@ -270,7 +284,7 @@ class _SettingsWindowPageListState
                             title: l.keyboardShortcuts,
                             location: const HotkeysSettingsRoute().location,
                           ),
-                        if (isAndroidNative)
+                        if (supportsLocalNotifications)
                           (
                             icon: FluentIcons.alert_24_regular,
                             title: l.notifications,
@@ -378,6 +392,7 @@ class _ServerTabs extends ConsumerWidget {
     final l = context.l10n;
     final access = ref.watch(settledAccountAccessProvider);
     final manage = access.allows(Enum$UserPermission.MANAGE_SETTINGS);
+    final localServerOn = ref.watch(localServerEnabledProvider);
     final tabs = <({String title, String location})>[
       if (access.canManageUsers)
         (title: l.serverUsers, location: const ManageUsersRoute().location),
@@ -385,7 +400,7 @@ class _ServerTabs extends ConsumerWidget {
         (title: l.serverSignIn, location: const ServerSignInRoute().location),
       if (manage)
         (title: l.network, location: const ServerNetworkRoute().location),
-      if (manage)
+      if (manage && !localServerOn)
         (
           title: l.webInterface,
           location: const ServerWebInterfaceRoute().location,

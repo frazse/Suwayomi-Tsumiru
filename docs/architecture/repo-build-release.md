@@ -28,14 +28,14 @@ A release is **maintainer-initiated as a draft, then auto-published once every p
 1. `gh release create vX.Y.Z --target <sha> --notes-file notes.md --draft` — create the draft with its notes.
 2. `git tag vX.Y.Z <sha> && git push origin vX.Y.Z` — the tag push fires two workflows in parallel.
 
-**`release-fork.yml`** (primary release builder) — Flutter read from `.fvmrc` (currently 3.44.6). A **6-job** build matrix (`fail-fast: false`):
+**`release-fork.yml`** (primary release builder) — Flutter read from `.fvmrc`. A **6-job** build matrix (`fail-fast: false`):
 
 | Job | Runner | Output |
 |---|---|---|
 | android | ubuntu-latest | 4 APKs (universal + arm64-v8a + armeabi-v7a + x86_64), debug-keystore signed via repo secrets so upgrades stay clean |
 | linux | ubuntu-latest | AppImage + `.zsync` (fastforge, then repacked by appimagetool with `gh-releases-zsync` update info) |
 | web | ubuntu-latest | `*-web.zip` |
-| macos | macos-latest | `.app` zip |
+| macos | macos-latest | `.app` zip (+ `appcast.xml` on stable tags once Sparkle is configured) |
 | ios | macos-latest | **unsigned** `.ipa` (no Apple Developer account; users re-sign via AltStore / SideStore / TrollStore) |
 | windows | **windows-2022** (pinned, not `latest`) | `*-windows-x64.zip` |
 
@@ -60,6 +60,8 @@ override after the pinned Flutter version includes the fix and repeated window
 resizing passes on macOS. Other platforms retain their renderer defaults.
 
 ## CI quality gates
+
+**`fdroid-check.yml`** builds the reproducible F-Droid APKs on `ubuntu-latest` (`tool/build_fdroid_apks.sh`), signs them with a throwaway key via `.github/scripts/sign-fdroid-apks.sh`, and rebuilds and verifies them inside `debian:trixie-slim` with `fdroidserver` (`fdroid lint -f`, `fdroid build`, `fdroid scanner`, and `common.verify_apks`). On tagged releases, `release-fork.yml`'s `build-fdroid` job signs the three F-Droid APKs with `NEW_KEYSTORE_*` and uploads them to a draft release on `tsumiru-app/fdroid-releases` (`FDROID_RELEASE_TOKEN`), which `publish` flips live alongside the main release so Obtainium users on `Suwayomi/Suwayomi-Tsumiru` never see duplicate APKs. `android/app/build.gradle` omits the Play dependency metadata block from APKs (`dependenciesInfo { includeInApk = false }`) and applies `signingConfigs.release` only when `android/key.properties` is present so F-Droid can produce unsigned APKs for byte-for-byte comparison.
 
 **`flathub-check.yml`** regenerates the Flathub manifest for the tested commit, builds offline in the Freedesktop 26.08 sandbox, lints the manifest and repository, and uploads `flathub-manifest` on relevant PRs, release tags and manual runs.
 
@@ -97,6 +99,10 @@ flutter run -d chrome      # web (no native toolchain needed)
 flutter run -d linux       # native Linux desktop (requires cmake/ninja/GTK dev libs)
 flutter build apk --debug  # local Android APK
 ```
+
+## macOS Sparkle updates (app side)
+
+macOS in-app updates use Sparkle 2.10.1's standard UI. The framework comes from a local podspec (`macos/Sparkle.podspec`) pinning the official distribution archive by URL and SHA256; App Sandbox is disabled so Tsumiru can run a downloaded local JRE/Suwayomi-Server (direct distribution, not Mac App Store), so Sparkle launches updates without the sandboxed installer XPC service. CocoaPods trunk tops out at 2.9.6, so the podspec is what provides 2.10.1. The native controller (`MainFlutterWindow.swift`) starts only when the built `Info.plist` carries an HTTPS `SUFeedURL` and a base64 32-byte `SUPublicEDKey`; otherwise the GitHub update flow runs unchanged. `SUEnableAutomaticChecks` stays `NO` so Sparkle never schedules checks on its own; Dart pushes the **Check for updates on launch** setting over the `tsumiru/sparkle_updater` channel and the About screen tries the native check first with GitHub fallback. Local builds stay unconfigured with the empty defaults in `AppInfo.xcconfig`. The release workflow activates the feed when the `MACOS_SPARKLE_PRIVATE_KEY` secret alone is non-empty: it writes the feed URL (`https://github.com/Suwayomi/Suwayomi-Tsumiru/releases/latest/download/appcast.xml`, `//` escaped as `/$()/`) and the `SPARKLE_PUBLIC_KEY` workflow env to the gitignored `macos/Flutter/ephemeral/Sparkle.xcconfig`, marks the run configured, and verifies `SUFeedURL` in the built `Info.plist` byte-for-byte. With no secret the macOS build ships without in-app updates and the appcast step is skipped. Signing preserves entitlements on nested `*.xpc`/`*.app` bundles and the main app (the entitlements file holds an unexpanded `$(PRODUCT_BUNDLE_IDENTIFIER)` only Xcode resolves). On stable release tags the workflow runs Sparkle's `generate_appcast` into `dist/appcast.xml` (uploaded with the other assets); elsewhere it only signs the zip and re-verifies the signature as a dry run.
 
 ## Google Play distribution mode
 

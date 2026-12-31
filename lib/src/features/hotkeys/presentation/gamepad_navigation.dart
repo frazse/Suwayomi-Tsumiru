@@ -17,7 +17,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../routes/router_config.dart';
 import '../../../utils/extensions/custom_extensions.dart';
-import '../../quick_open/presentation/search_stack/search_stack_screen.dart';
 import 'gamepad_button_badge.dart';
 
 /// Gamepad-specific intents handled by [GamepadNavigationHost] and overridden
@@ -926,11 +925,6 @@ class _GamepadNavigationHostState extends ConsumerState<GamepadNavigationHost> {
   }
 
   void _handleBack() {
-    // 1. Close Quick Open overlay first.
-    if (ref.read(quickOpenVisibleProvider)) {
-      ref.read(quickOpenVisibleProvider.notifier).state = false;
-      return;
-    }
 
     // 2. If typing in a text field, unfocus it first.
     final primary = FocusManager.instance.primaryFocus;
@@ -1031,10 +1025,6 @@ class _GamepadNavigationHostState extends ConsumerState<GamepadNavigationHost> {
   }
 
   void _handleStart() {
-    if (ref.read(quickOpenVisibleProvider)) {
-      ref.read(quickOpenVisibleProvider.notifier).state = false;
-      return;
-    }
     final router = GoRouter.of(context);
     final loc = router.routerDelegate.currentConfiguration.uri.path;
     if (loc.contains('/settings')) {

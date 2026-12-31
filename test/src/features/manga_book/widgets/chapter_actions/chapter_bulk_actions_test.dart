@@ -217,6 +217,12 @@ void main() {
           );
         }
 
+        await db.upsertMangaMetadata(
+          id: 10,
+          title: 'Remote series',
+          sourceId: '123',
+          updatedAt: DateTime.now(),
+        );
         final gate = Completer<void>();
         final spyDownloads = _SpyDownloadsRepository(gate: gate);
         var startCalls = 0;

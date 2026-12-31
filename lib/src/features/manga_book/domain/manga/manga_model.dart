@@ -45,11 +45,15 @@ int? resolveQuickResumeChapterId(MangaDto manga) {
   return null;
 }
 
+bool isLocalSourceId(String? sourceId) => sourceId == '0';
+
 extension MangaExtensions on MangaDto {
   GuidedPanelDirection? get guidedPanelDirection {
     final key = MangaMetaKeys.guidedPanelDirection.key;
     final value = meta.where((item) => item.key == key).firstOrNull?.value;
-    return GuidedPanelDirection.values.where((dir) => dir.name == value).firstOrNull;
+    return GuidedPanelDirection.values
+        .where((dir) => dir.name == value)
+        .firstOrNull;
   }
 
   MangaMeta get metaData => MangaMeta.fromJson({
@@ -59,7 +63,8 @@ extension MangaExtensions on MangaDto {
   int get readChapterCount => chapters.totalCount - user.unreadCount;
 
   bool get hasStartedReading =>
-      readChapterCount > 0 || (user.lastReadChapter?.hasReadingProgress ?? false);
+      readChapterCount > 0 ||
+      (user.lastReadChapter?.hasReadingProgress ?? false);
 
   String? get webUiNotes =>
       readWebUiValue({for (final m in meta) m.key: m.value}, 'notes');
@@ -74,7 +79,7 @@ extension MangaExtensions on MangaDto {
       displayCoverUrl == thumbnailUrl ? thumbnailUrlLastFetched : null;
 
   /// Suwayomi Local source ID "0" already holds server files, so server downloads do not apply.
-  bool get isLocalSource => sourceId == '0';
+  bool get isLocalSource => isLocalSourceId(sourceId);
 
   /// Matches the library search DSL; list filtering should parse the query once.
   bool query([String? query]) =>
@@ -115,11 +120,6 @@ abstract class MangaMeta with _$MangaMeta {
     @JsonKey(name: "flutter_readerNavigationLayout")
     ReaderNavigationLayout? readerNavigationLayout,
     @JsonKey(name: "flutter_readerMode") ReaderMode? readerMode,
-    @JsonKey(
-      name: "flutter_readerPadding",
-      fromJson: MangaMeta.fromJsonToDouble,
-    )
-    double? readerPadding,
     @JsonKey(name: "flutter_readerOrientation")
     ReaderOrientation? readerOrientation,
     @JsonKey(name: "flutter_readerTapInvert") TapInvert? readerTapInvert,
@@ -147,14 +147,16 @@ abstract class MangaMeta with _$MangaMeta {
       fromJson: MangaMeta.fromJsonToBool,
     )
     bool? chapterSortAlphabetical,
+    @JsonKey(
+      name: "flutter_muteNotifications",
+      fromJson: MangaMeta.fromJsonToBool,
+    )
+    bool? muteNotifications,
   }) = _MangaMeta;
 
   static bool? fromJsonToBool(dynamic val) => val != null && val is String
       ? val.toLowerCase().compareTo(true.toString()) == 0
       : null;
-
-  static double? fromJsonToDouble(dynamic val) =>
-      val != null && val is String ? double.parse(val) : null;
 
   static int? fromJsonToInt(dynamic val) =>
       val is String ? int.tryParse(val) : null;
@@ -215,6 +217,20 @@ bool isHiddenByScanlatorFilter({
   return !preferred.contains(scanlatorGroupName(scanlator));
 }
 
+bool isMutedChapter({
+  required Iterable<({String key, String value})> meta,
+  required int fetchedAt,
+}) {
+  for (final m in meta) {
+    if (m.key != MangaMetaKeys.muteNotifications.key) continue;
+    if (m.value.toLowerCase() == 'true') return true;
+    final cutoff = int.tryParse(m.value);
+    if (cutoff == null) return false;
+    return fetchedAt <= cutoff;
+  }
+  return false;
+}
+
 bool isVisibleInUpdates({
   required String fetchedAt,
   required String inLibraryAt,
@@ -260,7 +276,6 @@ enum MangaMetaKeys {
   invertTap("flutter_readerNavigationLayoutInvert"),
   readerNavigationLayout("flutter_readerNavigationLayout"),
   readerMode("flutter_readerMode"),
-  readerPadding("flutter_readerPadding"),
   readerOrientation("flutter_readerOrientation"),
   readerTapInvert("flutter_readerTapInvert"),
   guidedPanelDirection("flutter_guidedPanelDirection"),
@@ -272,7 +287,8 @@ enum MangaMetaKeys {
   tags("flutter_tags"),
   preferredScanlators("flutter_preferredScanlators"),
   // Keep this Tsumiru-only flag separate from the WebUI sort keys.
-  chapterSortAlphabetical("flutter_chapterSortIsAlphabetical");
+  chapterSortAlphabetical("flutter_chapterSortIsAlphabetical"),
+  muteNotifications("flutter_muteNotifications");
 
   const MangaMetaKeys(this.key);
   final String key;

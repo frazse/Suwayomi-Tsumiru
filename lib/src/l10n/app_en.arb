@@ -1181,6 +1181,25 @@
       }
     }
   },
+  "@unifiedSearchSourceQuery": {
+    "description": "Row that searches one source for the current query",
+    "placeholders": {
+      "source": {
+        "type": "String"
+      },
+      "query": {
+        "type": "String"
+      }
+    }
+  },
+  "@unifiedSearchShowAllLibrary": {
+    "description": "Row after the capped Library results that opens the full Library for the query",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "@unifiedSearchFiltersSection": {
     "description": "Unified search section header for operator autocomplete suggestions"
   },
@@ -1387,7 +1406,6 @@
   "centerMarginNone": "None",
   "centerMarginType": "Center margin type",
   "centerMarginWidePages": "Wide pages",
-  "splitTallImages": "Split tall images",
   "cropBorders": "Crop borders",
   "dualPageSpreadInLandscape": "Dual page spread in landscape",
   "imageScaleType": "Scale type",
@@ -1570,6 +1588,25 @@
   "continueReadingButton": "Continue reading button",
   "languageBadge": "Language",
   "sourceBadge": "Source icon",
+  "noNewChapters": "No new chapters",
+  "noNewChaptersAfter": "After {count, plural, =1{1 month} other{{count} months}}",
+  "@noNewChaptersAfter": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "noNewChaptersMonths": "{count}mo",
+  "@noNewChaptersMonths": {
+    "description": "Library cover badge showing how many whole months passed since the latest chapter upload",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "4"
+      }
+    }
+  },
   "sourceRemoved": "Source removed",
   "@sourceRemoved": {
     "description": "Downloads queue state when the series' source is no longer installed on the server"
@@ -2602,6 +2639,14 @@
   "readerOverlay": "Reader initial overlay",
   "readerOverlaySubtitle": "Shows title and quick settings when opening a chapter",
   "readerPadding": "Reader padding",
+  "longStripSidePadding": "Side padding",
+  "@longStripSidePadding": {
+    "description": "Slider title text for Long strip side padding"
+  },
+  "longStripGapsSidePadding": "Side padding with gaps",
+  "@longStripGapsSidePadding": {
+    "description": "Slider title text for Long strip side padding with gaps"
+  },
   "readerFeedbackToasts": "Reading feedback toasts",
   "readerFeedbackToastsSubtitle": "Show messages like \"loading next chapter\" and \"no more chapters\"",
   "readerSwipeChapterToggle": "Swipe toggle",
@@ -2661,6 +2706,13 @@
     }
   },
   "migrationSearchManually": "Search manually",
+  "migrationSelectMatch": "Select match",
+  "migrationViewDetails": "View details",
+  "migrationChooseMatch": "Choose a match",
+  "migrationCheckingChapters": "Checking chapters...",
+  "migrationReadyToMigrate": "Ready to migrate",
+  "migrationRecentChapters": "Recent chapters",
+  "migrationSelectCandidateHint": "Select a match on the left to inspect its chapters.",
   "migrationSkip": "Skip",
   "migrationMigrateNow": "Migrate now",
   "migrationCopyNow": "Copy now",
@@ -2719,6 +2771,14 @@
     "placeholders": {
       "count": {
         "type": "int"
+      }
+    }
+  },
+  "migrateSeriesNamed": "Migrate {title}",
+  "@migrateSeriesNamed": {
+    "placeholders": {
+      "title": {
+        "type": "String"
       }
     }
   },
@@ -2782,6 +2842,14 @@
       },
       "source": {
         "type": "String"
+      }
+    }
+  },
+  "migrationUnmatchedWarning": "{count, plural, =1{1 chapter with progress isn't on the new source. Its progress won't carry over.} other{{count} chapters with progress aren't on the new source. Their progress won't carry over.}}",
+  "@migrationUnmatchedWarning": {
+    "placeholders": {
+      "count": {
+        "type": "int"
       }
     }
   },
@@ -2956,6 +3024,10 @@
   },
   "notificationsNewChapters": "New chapter notifications",
   "notificationsNewChaptersSubtitle": "Notify when followed series get new chapters",
+  "muteNotifications": "Mute notifications",
+  "unmuteNotifications": "Unmute notifications",
+  "notificationsMutedForSeries": "Notifications muted for this series",
+  "notificationsOnForSeries": "Notifications on for this series",
   "notificationsDownloadsComplete": "Download notifications",
   "notificationsCheckInterval": "Check interval",
   "notificationsWifiOnly": "Only on Wi-Fi",
@@ -3067,6 +3139,9 @@
   "@settingsGroupSuwayomi": {
     "description": "Group header for Suwayomi server settings"
   },
+  "setAsDefault": "Set as default",
+  "setAsDefaultMessage": "Use this series' filter and sort for every series you haven't changed?",
+  "clearSeriesFilterMessage": "Clear this series' filter and sort and use the default?",
   "settings": "Settings",
   "skipThisVersion": "Don't remind me about this version",
   "skipUpdatingEntries": "Skip updating entries",
@@ -3108,6 +3183,8 @@
   "unifiedSearchFiltersSection": "Filters",
   "unifiedSearchExamplesSection": "Examples",
   "unifiedSearchAllSources": "Search all sources for \"{query}\"",
+  "unifiedSearchSourceQuery": "Search {source} for \"{query}\"",
+  "unifiedSearchShowAllLibrary": "Show all {count} in Library",
   "phoneSearchLibraryFor": "Search library for \"{query}\"",
   "@phoneSearchLibraryFor": {
     "description": "Phone search: highlighted first row applying the typed text to the Library filter",
@@ -3932,6 +4009,10 @@
   "extensionStoresEmpty": "You haven't added an extension store yet",
   "@extensionStoresEmpty": {
     "description": "Empty state text on the Extension stores screen"
+  },
+  "installFromFile": "Install from file",
+  "@installFromFile": {
+    "description": "Button that installs an extension from an APK file on the Extensions tab"
   },
   "nStores": "{count, plural, =1{1 store} other{{count} stores}}",
   "@nStores": {
@@ -4764,5 +4845,167 @@
   "dualScreenReader": "Use second display",
   "dualScreenReaderSubtitle": "Enable the reader and library features on a connected second display",
   "webtoonDualScreenSplit": "Split long strips across displays",
-  "webtoonDualScreenSplitSubtitle": "Continue the strip on the second display in Long strip reading mode"
+  "webtoonDualScreenSplitSubtitle": "Continue the strip on the second display in Long strip reading mode",
+  "getApps": "Get apps",
+  "getTsumiruApps": "Get Tsumiru apps",
+  "getAppsSubtitle": "Offline reading and native controls on all your devices.",
+  "getAppsAllDownloads": "All downloads and install guides",
+  "getAppsLinuxMeta": "Flathub · AppImage",
+  "getAppsWindowsMeta": "ZIP (x64)",
+  "getAppsMacOsMeta": "Universal ZIP",
+  "getAppsAndroidMeta": "APK · Obtainium",
+  "getAppsIosMeta": "Sideload (IPA)",
+  "getAppsAction": "Get",
+  "getAppsFlathubAction": "Flathub",
+  "getAppsInstallGuideAction": "Install guide",
+  "notificationDownloadsPausedStorageMissing": "SD card not found. Downloads will resume when it is back.",
+  "notificationDownloadsPausedStorageFull": "Not enough storage space. Free up space and tap Retry.",
+  "notificationDownloadsPausedStorageReadOnly": "SD card is read-only. Reinsert it or switch storage location.",
+  "offlineStorageLocation": "Storage location",
+  "offlineStorageInternal": "Internal storage",
+  "offlineStorageSdCard": "SD card",
+  "offlineStorageFreeSpace": "{free} free",
+  "@offlineStorageFreeSpace": {
+    "placeholders": {
+      "free": {
+        "type": "String"
+      }
+    }
+  },
+  "offlineStorageCardMissingBanner": "SD card not found. Downloads on it are unavailable until it is back.",
+  "offlineStorageSdUninstallWarning": "Android deletes downloads on the SD card if Tsumiru is uninstalled.",
+  "offlineStorageSwitchTitle": "Switch storage location?",
+  "offlineStorageSwitchConfirmWithBytes": "Switching to {location} clears {size} of on-device downloads. Reading progress and keep rules are kept, so kept series will download again.",
+  "@offlineStorageSwitchConfirmWithBytes": {
+    "placeholders": {
+      "location": {
+        "type": "String"
+      },
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "offlineStorageSwitchConfirmEmpty": "Switch on-device downloads to {location}?",
+  "@offlineStorageSwitchConfirmEmpty": {
+    "placeholders": {
+      "location": {
+        "type": "String"
+      }
+    }
+  },
+  "offlineStorageSwitchLostCardTitle": "Switch to internal storage?",
+  "offlineStorageSwitchLostCardConfirm": "The SD card isn't available, so downloads on it can't be removed. Tsumiru will clear its on-device download list and start fresh on internal storage. Reading progress and keep rules are kept.",
+  "offlineStorageClearAndSwitch": "Clear and switch",
+  "offlineStorageSwitchAction": "Switch",
+  "offlineStorageSwitchFailed": "Could not switch storage location. Try again.",
+  "localServerSectionTitle": "Local server",
+  "localServerHostToggle": "Host server",
+  "localServerHostSubtitle": "Run a local Suwayomi server automatically when Tsumiru opens",
+  "localServerOnboardingTitle": "Host server on this computer",
+  "localServerOnboardingSubtitle": "Downloads Suwayomi-Server and Java (~235 MB) once and runs it automatically when Tsumiru opens.",
+  "localServerSetupButton": "Set up local server",
+  "localServerStatus": "Status",
+  "localServerStatusStarting": "Starting local server…",
+  "localServerStatusStopping": "Stopping local server…",
+  "localServerStatusDownloadingRuntime": "Downloading Java runtime…",
+  "localServerStatusDownloadingServer": "Downloading Suwayomi-Server…",
+  "localServerStatusExtracting": "Preparing Java runtime…",
+  "localServerStatusRunning": "Running",
+  "localServerStatusRunningDetail": "Running ({detail})",
+  "@localServerStatusRunningDetail": {
+    "placeholders": {
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
+  "localServerStatusOff": "Off",
+  "localServerStatusError": "Error",
+  "localServerDataFolder": "Data folder",
+  "localServerDataFolderDefault": "Default (app data folder)",
+  "localServerChooseFolder": "Choose folder",
+  "localServerOpenFolder": "Open folder",
+  "localServerResetFolder": "Use default folder",
+  "localServerNasWarningTitle": "Network folder selected",
+  "localServerNasWarningBody": "Suwayomi's database (H2) can corrupt on a network share if the connection drops. Keep the data folder on a local drive and point Downloads, Local source, or Backups at your NAS instead.",
+  "localServerPortalWarningTitle": "Make sure this folder is on a local drive",
+  "localServerPortalWarningBody": "Flatpak cannot tell whether this folder is local or on a network share. Suwayomi's database (H2) can corrupt on a network share if the connection drops; keep the data folder on a local drive and point Downloads, Local source, or Backups at your NAS instead.",
+  "localServerUseAnyway": "Use anyway",
+  "localServerSwitchFolderTitle": "Change server data folder?",
+  "localServerSwitchFolderBody": "The local server will restart using {folder}. Your previous folder will not be deleted.",
+  "@localServerSwitchFolderBody": {
+    "placeholders": {
+      "folder": {
+        "type": "String"
+      }
+    }
+  },
+  "localServerRestart": "Restart server",
+  "localServerCheckUpdate": "Check for server update",
+  "localServerUpdateReady": "Update {version} ready",
+  "@localServerUpdateReady": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "localServerRestartToUpdate": "Restart to update",
+  "localServerUpToDate": "Local server is up to date",
+  "localServerUpdateCheckFailed": "Could not check for server updates",
+  "localServerViewLog": "Server log",
+  "localServerLogEmpty": "No log output yet.",
+  "localServerRemoveFiles": "Remove local server files",
+  "localServerRemoveFilesTitle": "Remove local server files?",
+  "localServerRemoveFilesBody": "Deletes the downloaded Java runtime and Suwayomi-Server files. Your library data folder is kept.",
+  "localServerRemoveAllBody": "Deletes the downloaded runtime, server JAR, and the default server data folder (including library and downloads inside it).",
+  "localServerAlsoDeleteData": "Also delete default server data folder",
+  "localServerRemove": "Remove",
+  "localServerRemotePreserved": "Remote server settings are saved and will resume if you turn Host server off.",
+  "localServerUseRemote": "Use remote server",
+  "localServerErrorDataDir": "The selected server data folder is unavailable. Reconnect the drive or choose another folder.",
+  "localServerErrorDownload": "Could not download the local server files. Check your internet connection and try again.",
+  "localServerErrorVerify": "Downloaded files failed checksum verification. Try again.",
+  "localServerErrorCrashed": "The local server stopped unexpectedly.",
+  "localServerErrorStart": "Could not start the local server.",
+  "localServerErrorPortUnavailable": "The configured server port is in use or unavailable. Choose another port or reset to the default.",
+  "localServerPort": "Server port",
+  "localServerPortDefault": "{port} (default)",
+  "@localServerPortDefault": {
+    "placeholders": {
+      "port": {
+        "type": "int"
+      }
+    }
+  },
+  "localServerPortHint": "Enter a port between 1024 and 65535.",
+  "localServerPortOutOfRange": "Port must be between 1024 and 65535.",
+  "localServerPortUnavailable": "Port {port} is already in use or blocked by the system. Choose another port.",
+  "@localServerPortUnavailable": {
+    "placeholders": {
+      "port": {
+        "type": "int"
+      }
+    }
+  },
+  "localServerPortReset": "Use default",
+  "localServerLanAccess": "Allow local network access",
+  "localServerLanAccessSubtitle": "Let phones and other devices on your network connect while Tsumiru is open. Anyone on your network can access the library without a password.",
+  "localServerLanAccessSignInSubtitle": "Let phones and other devices on your network connect while Tsumiru is open. They sign in with your server account.",
+  "localServerLanAddress": "Network address",
+  "localServerLanUnavailable": "No local network IP found",
+  "localServerChannel": "Server channel",
+  "localServerChannelStable": "Stable",
+  "localServerChannelPreview": "Preview",
+  "localServerChannelSwitchTitle": "Switch server channel?",
+  "localServerChannelSwitchBody": "Tsumiru will download the latest {channel} build of Suwayomi-Server and restart.",
+  "@localServerChannelSwitchBody": {
+    "placeholders": {
+      "channel": {
+        "type": "String"
+      }
+    }
+  },
+  "localServerChannelDowngradeBody": "Switching from Preview back to Stable may fail if Preview upgraded the database schema. Tsumiru backs up database.mv.db automatically before switching, and you can switch back to Preview if needed."
 }

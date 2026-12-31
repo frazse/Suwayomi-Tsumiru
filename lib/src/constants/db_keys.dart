@@ -36,6 +36,8 @@ enum DBKeys {
   authCredentialsInvalidated(false),
   readerMode(ReaderMode.singleHorizontalRTL),
   readerPadding(0.0),
+  longStripPadding(0.0),
+  longStripGapsPadding(0.0),
   // Compensates for Flutter Linux's 53 px mouse-wheel step.
   readerMouseScrollSpeed(1.7),
   // Migration source for per-viewer navigation keys; not read directly.
@@ -60,11 +62,13 @@ enum DBKeys {
   readProgressBar(false),
   languageBadge(false),
   sourceBadge(false),
+  noNewChaptersBadge(false),
+  noNewChaptersThresholdMonths(3),
   libraryGridStyle(LibraryGridStyle.uniform),
   outlineOnCovers(true),
   // Persist LibraryBadge ids; badgeRightSide assigns physical top-right placement.
   badgeOrder(<String>[]),
-  badgeRightSide(<String>['onDevice', 'language', 'source']),
+  badgeRightSide(<String>['onDevice', 'language', 'source', 'noNewChapters']),
   limitTitleLines(true),
   listScale(1.0),
   libraryGroupStyle(LibraryGroupStyle.tabs),
@@ -107,7 +111,7 @@ enum DBKeys {
   chapterSort(ChapterSort.source),
   chapterSortDirection(false), // asc=true, dsc=false
   chapterDisplay(ChapterDisplay.sourceTitle),
-  libraryDisplayMode(DisplayMode.grid),
+  libraryDisplayMode(DisplayMode.comfortableGrid),
   sourceDisplayMode(DisplayMode.grid),
   globalSearchSourceFilter(GlobalSearchSourceFilter.pinned),
   gridMangaCoverMinWidth(null),
@@ -174,6 +178,7 @@ enum DBKeys {
   checkForUpdatesOnLaunch(true),
   dismissedUpdateVersion(''),
   lastSeenServerVersion(''),
+  lastSeenServerAddress(''),
   webUIVersion(null),
   basicAuthDeprecationLastShown('{}'),
   updateProgressAfterReading(true),
@@ -234,8 +239,6 @@ enum DBKeys {
   invertDoublePages(false),
   offsetDoublePages(false),
   cropBorders(false),
-  // Platform default: see splitTallImagesDefault.
-  splitTallImages(true),
   smallerTapZones(false),
   // Seeded from the global navigation keys on upgrade.
   pagedNavigationLayout(ReaderNavigationLayout.defaultNavigation),
@@ -298,7 +301,16 @@ enum DBKeys {
   einkSnapshot(null),
   einkDetectionDone(false),
   einkOffer(false),
-  showUpdatesBadge(true);
+  showUpdatesBadge(true),
+  localServerEnabled(false),
+  localServerDataDir(null),
+  localServerDataDirDisplay(null),
+  localServerPort(null),
+  localServerAllowLan(false),
+  localServerChannel('stable'),
+  localServerAuthType(AuthType.none),
+  localServerAuthUsername(null),
+  localServerAuthCredentialsInvalidated(false);
 
   const DBKeys(this.initial);
 

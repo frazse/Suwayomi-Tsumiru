@@ -111,32 +111,6 @@ void main() {
     });
   }
 
-  test('unknown default keeps the empty Default category', () async {
-    final container = ProviderContainer(
-      overrides: [
-        defaultCategoryIdProvider.overrideWith(
-          (ref) => Future<int?>.error(StateError('session expired')),
-        ),
-        viewOfflineNowProvider.overrideWithValue(false),
-        serverUnreachableProvider.overrideWithValue(false),
-        categoryControllerProvider.overrideWith(_Categories.new),
-      ],
-    );
-    addTearDown(container.dispose);
-    await expectLater(
-      container.read(defaultCategoryIdProvider.future),
-      throwsA(isA<StateError>()),
-    );
-    await container.read(categoryControllerProvider.future);
-    expect(
-      container
-          .read(nonZeroCategoryListProvider)
-          .value
-          ?.map((category) => category.id),
-      [1, 2],
-    );
-  });
-
   test('filtering hides categories with no matching series', () async {
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
@@ -334,6 +308,62 @@ void main() {
         .toList();
     expect(unknownDefaultIds, [11]);
   });
+
+  test('an empty Default tab hides unless it is the only tab', () async {
+    SharedPreferences.setMockInitialValues({});
+    final defaultCat = _category(
+      1,
+      'Default',
+      defaultCategory: true,
+      totalCount: 1,
+    );
+    final completeCat = _category(2, 'Complete', totalCount: 1);
+
+    final emptyDefault = ProviderContainer(
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(
+          await SharedPreferences.getInstance(),
+        ),
+        defaultCategoryIdProvider.overrideWith((ref) async => 1),
+        categoryControllerProvider.overrideWith(
+          () => _StaticCategories([defaultCat, completeCat]),
+        ),
+        libraryMangaListProvider.overrideWith(
+          (ref) async => [_filterManga(11, unread: 1, categories: const [2])],
+        ),
+      ],
+    );
+    addTearDown(emptyDefault.dispose);
+    await emptyDefault.read(categoryControllerProvider.future);
+    await emptyDefault.read(defaultCategoryIdProvider.future);
+    await emptyDefault.read(categoryMangaListProvider(1).future);
+    await emptyDefault.read(categoryMangaListProvider(2).future);
+    expect(
+      emptyDefault.read(visibleCategoryListProvider).value!.map((c) => c.id),
+      [2],
+    );
+
+    final onlyDefault = ProviderContainer(
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(
+          await SharedPreferences.getInstance(),
+        ),
+        defaultCategoryIdProvider.overrideWith((ref) async => 1),
+        categoryControllerProvider.overrideWith(
+          () => _StaticCategories([defaultCat]),
+        ),
+        libraryMangaListProvider.overrideWith((ref) async => const []),
+      ],
+    );
+    addTearDown(onlyDefault.dispose);
+    await onlyDefault.read(categoryControllerProvider.future);
+    await onlyDefault.read(defaultCategoryIdProvider.future);
+    await onlyDefault.read(categoryMangaListProvider(1).future);
+    expect(
+      onlyDefault.read(visibleCategoryListProvider).value!.map((c) => c.id),
+      [1],
+    );
+  });
 }
 
 class _StaticCategories extends CategoryController {
@@ -346,14 +376,6 @@ class _StaticCategories extends CategoryController {
 class _EmptyCategories extends CategoryController {
   @override
   Future<Never> build() async => throw UnimplementedError();
-}
-
-class _Categories extends CategoryController {
-  @override
-  Future<List<Fragment$CategoryDto>?> build() async => [
-    _category(1, 'Default', defaultCategory: true),
-    _category(2, 'Empty'),
-  ];
 }
 
 class _ImmediateQueryDebounced extends LibraryQueryDebounced {

@@ -23,6 +23,7 @@ import '../../../../utils/launch_url_in_web.dart';
 import '../../../../utils/misc/toast/toast.dart';
 import '../../../../utils/motion/reduce_motion.dart';
 import '../../../../utils/platform/platform_runtime.dart';
+import '../../../../utils/platform/supports_local_notifications.dart';
 import '../../../../utils/theme/brand.dart';
 import '../../../../widgets/desktop/desktop_page_frame.dart';
 import '../../../../widgets/desktop/desktop_top_bar.dart';
@@ -34,6 +35,7 @@ import '../../../library/presentation/category/controller/edit_category_controll
 import '../../../library/presentation/library/controller/library_controller.dart';
 import '../../../library/presentation/library/controller/library_manga_list.dart';
 import '../../../migration/presentation/screens/migration_window.dart';
+import '../../../notifications/controller/notification_settings_providers.dart';
 import '../../../offline/data/offline_download_providers.dart';
 import '../../../offline/data/offline_repository.dart';
 import '../../../offline/data/offline_types.dart';
@@ -59,9 +61,15 @@ import 'widgets/series_info_column.dart';
 import 'widgets/small_screen_manga_details.dart';
 
 class MangaDetailsScreen extends HookConsumerWidget {
-  const MangaDetailsScreen({super.key, required this.mangaId, this.categoryId});
+  const MangaDetailsScreen({
+    super.key,
+    required this.mangaId,
+    this.categoryId,
+    this.allowMigration = true,
+  });
   final int mangaId;
   final int? categoryId;
+  final bool allowMigration;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final mangaProvider = mangaWithIdProvider(mangaId: mangaId);
@@ -449,9 +457,12 @@ class MangaDetailsScreen extends HookConsumerWidget {
       dynamic manga,
     ) async {
       if (manga == null) return;
-      await startMigration(context, mangaIds: [mangaId]);
+      final migratedToId = await startMigration(context, mangaIds: [mangaId]);
       providerContainer.invalidate(mangaWithIdProvider(mangaId: mangaId));
       providerContainer.invalidate(mangaChapterListProvider(mangaId: mangaId));
+      if (migratedToId != null && context.mounted) {
+        MangaRoute(mangaId: migratedToId).pushReplacement(context);
+      }
     }
 
     void openInBrowser(String url) =>
@@ -549,6 +560,37 @@ class MangaDetailsScreen extends HookConsumerWidget {
         (data) {
           // Medium windows suppress the page AppBar, so the shell slot must carry its controls.
           final inLibrary = data?.user.inLibrary.ifNull() ?? false;
+          final muted = ref.watch(
+            mangaMuteNotificationsProvider(mangaId: mangaId),
+          );
+          final newChaptersOn = ref
+              .watch(notificationsNewChaptersEnabledProvider)
+              .ifNull();
+          final showMute =
+              inLibrary &&
+              data != null &&
+              supportsLocalNotifications &&
+              newChaptersOn;
+          Future<void> toggleMute() async {
+            final ok = await ref
+                .read(mangaMuteNotificationsProvider(mangaId: mangaId).notifier)
+                .setMuted(!muted);
+            if (!context.mounted || ok == null) return;
+            if (ok) {
+              ref
+                  .read(toastProvider)
+                  ?.show(
+                    muted
+                        ? context.l10n.notificationsOnForSeries
+                        : context.l10n.notificationsMutedForSeries,
+                  );
+            } else {
+              ref
+                  .read(toastProvider)
+                  ?.showError(context.l10n.errorSomethingWentWrong);
+            }
+          }
+
           final selectionActions = [
             IconButton(
               onPressed: () {
@@ -581,7 +623,19 @@ class MangaDetailsScreen extends HookConsumerWidget {
                 icon: const Icon(FluentIcons.note_edit_24_regular),
                 onPressed: () => openMangaNotes(context, data),
               ),
-            if (twoColumn && inLibrary)
+            if (twoColumn && showMute)
+              IconButton(
+                tooltip: muted
+                    ? context.l10n.unmuteNotifications
+                    : context.l10n.muteNotifications,
+                icon: Icon(
+                  muted
+                      ? FluentIcons.alert_off_24_regular
+                      : FluentIcons.alert_24_regular,
+                ),
+                onPressed: toggleMute,
+              ),
+            if (twoColumn && inLibrary && allowMigration)
               IconButton(
                 tooltip: context.l10n.migrate,
                 icon: const Icon(FluentIcons.arrow_swap_24_regular),
@@ -603,19 +657,8 @@ class MangaDetailsScreen extends HookConsumerWidget {
               GamepadIconPrompt(
                 button: GamepadButton.y,
                 child: IconButton(
-                  onPressed: () {
-                    showModalBottomSheet(
-                      context: context,
-                      shape:
-                          context.theme.bottomSheetTheme.shape ??
-                          RoundedRectangleBorder(
-                            borderRadius: KBorderRadius.rT16.radius,
-                          ),
-                      clipBehavior: Clip.hardEdge,
-                      builder: (_) => MangaChapterOrganizer(mangaId: mangaId),
-                      sheetAnimationStyle: context.motionStyle,
-                    );
-                  },
+                  onPressed: () =>
+                      showMangaChapterOrganizer(context, mangaId: mangaId),
                   icon: const Icon(FluentIcons.filter_24_regular),
                 ),
               ),
@@ -648,7 +691,19 @@ class MangaDetailsScreen extends HookConsumerWidget {
                         label: context.l10n.notes,
                       ),
                     ),
-                  if (inLibrary)
+                  if (showMute)
+                    PopupMenuItem(
+                      onTap: toggleMute,
+                      child: ChapterMenuRow(
+                        icon: muted
+                            ? FluentIcons.alert_24_regular
+                            : FluentIcons.alert_off_24_regular,
+                        label: muted
+                            ? context.l10n.unmuteNotifications
+                            : context.l10n.muteNotifications,
+                      ),
+                    ),
+                  if (inLibrary && allowMigration)
                     PopupMenuItem(
                       onTap: () => startSeriesMigration(context, mangaId, data),
                       child: ChapterMenuRow(
@@ -828,11 +883,13 @@ class MangaDetailsScreen extends HookConsumerWidget {
                                         mangaId: mangaId,
                                         onRefresh: refresh,
                                         onDescriptionRefresh: mangaRefresh,
-                                        onMigrate: () => startSeriesMigration(
-                                          context,
-                                          mangaId,
-                                          data,
-                                        ),
+                                        onMigrate: allowMigration
+                                            ? () => startSeriesMigration(
+                                                context,
+                                                mangaId,
+                                                data,
+                                              )
+                                            : null,
                                         onListRefresh: chapterListRefresh,
                                         selectedChapters: selectedChapters,
                                         hideChaptersPane:
@@ -845,11 +902,13 @@ class MangaDetailsScreen extends HookConsumerWidget {
                                         mangaId: mangaId,
                                         onRefresh: refresh,
                                         onDescriptionRefresh: mangaRefresh,
-                                        onMigrate: () => startSeriesMigration(
-                                          context,
-                                          mangaId,
-                                          data,
-                                        ),
+                                        onMigrate: allowMigration
+                                            ? () => startSeriesMigration(
+                                                context,
+                                                mangaId,
+                                                data,
+                                              )
+                                            : null,
                                         onListRefresh: chapterListRefresh,
                                         selectedChapters: selectedChapters,
                                         hideChaptersPane:
@@ -915,6 +974,7 @@ class MangaDetailsScreen extends HookConsumerWidget {
             child: scaffold,
           );
         },
+        skipLoadingOnReload: true,
       ),
     );
     return DesktopPageLayoutScope(

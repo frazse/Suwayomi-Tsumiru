@@ -21,6 +21,7 @@ import 'add_to_library_category.dart';
 import 'chapter_grid_tile.dart';
 import 'chapter_list_mode_toggle.dart';
 import 'chapter_list_tile.dart';
+import 'manga_chapter_organizer.dart';
 import 'manga_description.dart';
 import 'missing_chapters_tile.dart';
 import 'recommends_row.dart';
@@ -34,7 +35,7 @@ class SmallScreenMangaDetails extends ConsumerWidget {
     required this.mangaId,
     required this.onRefresh,
     required this.onDescriptionRefresh,
-    required this.onMigrate,
+    this.onMigrate,
     required this.onListRefresh,
     required this.showResumeFab,
     this.hideChaptersPane = false,
@@ -47,7 +48,7 @@ class SmallScreenMangaDetails extends ConsumerWidget {
   final AsyncValue<List<MangaChapterListEntry>?> chapterList;
   final AsyncValueSetter<bool> onListRefresh;
   final AsyncValueSetter<bool> onDescriptionRefresh;
-  final AsyncCallback onMigrate;
+  final AsyncCallback? onMigrate;
   final bool hideChaptersPane;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -71,8 +72,12 @@ class SmallScreenMangaDetails extends ConsumerWidget {
                     ProviderScope.containerOf(context, listen: false),
                     mangaId,
                   ),
-                  addMangaToLibrary: () =>
-                      addMangaToLibraryWithCategory(ref, context, manga),
+                  addMangaToLibrary: () => addMangaToLibraryWithCategory(
+                    ref,
+                    context,
+                    manga,
+                    allowMigration: onMigrate != null,
+                  ),
                 ),
               ),
             ),
@@ -89,97 +94,105 @@ class SmallScreenMangaDetails extends ConsumerWidget {
                   ).onDesktopPageLine(context),
                   title: Text(context.l10n.noOfChapters(chapterCount)),
                   trailing: ChapterListModeToggle(mangaId: mangaId),
+                  onTap: selectedChapters.value.isNotEmpty
+                      ? null
+                      : () => showMangaChapterOrganizer(
+                          context,
+                          mangaId: mangaId,
+                          initialTabIndex: MangaChapterOrganizer.sortTabIndex,
+                        ),
                 ),
               ),
               chapterList.showUiWhenData(
-              context,
-              (data) {
-                if (data.isNotBlank) {
-                  void toggleSelect(ChapterDto val) {
-                    if ((val.id).isNull) return;
-                    selectedChapters.value = selectedChapters.value.toggleKey(
-                      val.id,
-                      val,
-                    );
-                  }
+                context,
+                (data) {
+                  if (data.isNotBlank) {
+                    void toggleSelect(ChapterDto val) {
+                      if ((val.id).isNull) return;
+                      selectedChapters.value = selectedChapters.value.toggleKey(
+                        val.id,
+                        val,
+                      );
+                    }
 
-                  if (listMode == ChapterListMode.grid) {
-                    return SliverPadding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 8,
-                      ).onDesktopPageLine(context),
-                      sliver: SliverGrid.builder(
-                        gridDelegate:
-                            const SliverGridDelegateWithMaxCrossAxisExtent(
-                              maxCrossAxisExtent: 64,
-                              mainAxisSpacing: 8,
-                              crossAxisSpacing: 8,
-                            ),
-                        itemCount: chapterEntries!.length,
-                        itemBuilder: (context, index) {
+                    if (listMode == ChapterListMode.grid) {
+                      return SliverPadding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 8,
+                        ).onDesktopPageLine(context),
+                        sliver: SliverGrid.builder(
+                          gridDelegate:
+                              const SliverGridDelegateWithMaxCrossAxisExtent(
+                                maxCrossAxisExtent: 64,
+                                mainAxisSpacing: 8,
+                                crossAxisSpacing: 8,
+                              ),
+                          itemCount: chapterEntries!.length,
+                          itemBuilder: (context, index) {
+                            final entry = chapterEntries[index];
+                            return switch (entry) {
+                              MangaChapterEntry() => ChapterGridTile(
+                                key: ValueKey('${entry.chapter.id}'),
+                                manga: manga,
+                                chapter: entry.chapter,
+                                isSelected: selectedChapters.value.containsKey(
+                                  entry.chapter.id,
+                                ),
+                                canTapSelect: selectedChapters.value.isNotEmpty,
+                                toggleSelect: toggleSelect,
+                              ),
+                              MissingChaptersEntry() => MissingChaptersGridTile(
+                                key: ValueKey('missing-${entry.id}'),
+                                count: entry.count,
+                              ),
+                            };
+                          },
+                        ),
+                      );
+                    }
+                    return DesktopSliverGutterClearance(
+                      sliver: SliverList(
+                        delegate: SliverChildBuilderDelegate((context, index) {
                           final entry = chapterEntries[index];
                           return switch (entry) {
-                            MangaChapterEntry() => ChapterGridTile(
+                            MangaChapterEntry() => ChapterListTile(
                               key: ValueKey('${entry.chapter.id}'),
                               manga: manga,
                               chapter: entry.chapter,
+                              updateData: () => onRefresh(false),
                               isSelected: selectedChapters.value.containsKey(
                                 entry.chapter.id,
                               ),
                               canTapSelect: selectedChapters.value.isNotEmpty,
+                              selectionMode: selectedChapters.value.isNotEmpty,
                               toggleSelect: toggleSelect,
                             ),
-                            MissingChaptersEntry() => MissingChaptersGridTile(
+                            MissingChaptersEntry() => MissingChaptersListTile(
                               key: ValueKey('missing-${entry.id}'),
                               count: entry.count,
                             ),
                           };
-                        },
+                        }, childCount: chapterEntries!.length),
+                      ),
+                    );
+                  } else {
+                    return SliverToBoxAdapter(
+                      child: Emoticons(
+                        title: context.l10n.noChaptersFound,
+                        button: TextButton(
+                          onPressed: () => onDescriptionRefresh(true),
+                          child: Text(context.l10n.refresh),
+                        ),
                       ),
                     );
                   }
-                  return DesktopSliverGutterClearance(
-                    sliver: SliverList(
-                      delegate: SliverChildBuilderDelegate((context, index) {
-                        final entry = chapterEntries[index];
-                        return switch (entry) {
-                          MangaChapterEntry() => ChapterListTile(
-                            key: ValueKey('${entry.chapter.id}'),
-                            manga: manga,
-                            chapter: entry.chapter,
-                            updateData: () => onRefresh(false),
-                            isSelected: selectedChapters.value.containsKey(
-                              entry.chapter.id,
-                            ),
-                            canTapSelect: selectedChapters.value.isNotEmpty,
-                            selectionMode: selectedChapters.value.isNotEmpty,
-                            toggleSelect: toggleSelect,
-                          ),
-                          MissingChaptersEntry() => MissingChaptersListTile(
-                            key: ValueKey('missing-${entry.id}'),
-                            count: entry.count,
-                          ),
-                        };
-                      }, childCount: chapterEntries!.length),
-                    ),
-                  );
-                } else {
-                  return SliverToBoxAdapter(
-                    child: Emoticons(
-                      title: context.l10n.noChaptersFound,
-                      button: TextButton(
-                        onPressed: () => onDescriptionRefresh(true),
-                        child: Text(context.l10n.refresh),
-                      ),
-                    ),
-                  );
-                }
-              },
-              refresh: () => onRefresh(false),
-              wrapper: (child) => SliverToBoxAdapter(
-                child: SizedBox(height: context.height * .5, child: child),
-              ),
+                },
+                refresh: () => onRefresh(false),
+                wrapper: (child) => SliverToBoxAdapter(
+                  child: SizedBox(height: context.height * .5, child: child),
+                ),
+                skipLoadingOnReload: true,
               ),
             ],
             SliverToBoxAdapter(

@@ -1837,7 +1837,7 @@ class _GuidedTopPanelPainter extends CustomPainter {
       canvas.drawPath(
         dimPath,
         Paint()
-          ..color = Colors.black.withValues(alpha: settings.dimOpacity)
+          ..color = OnImage.shadow.withValues(alpha: settings.dimOpacity)
           ..style = PaintingStyle.fill,
       );
     }

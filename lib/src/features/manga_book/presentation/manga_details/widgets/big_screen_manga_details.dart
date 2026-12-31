@@ -11,6 +11,7 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 
+import '../../../../../constants/app_sizes.dart';
 import '../../../../../constants/enum.dart';
 import '../../../../../routes/router_config.dart';
 import '../../../../../utils/extensions/custom_extensions.dart';
@@ -57,7 +58,7 @@ class BigScreenMangaDetails extends HookConsumerWidget {
     required this.onListRefresh,
     required this.onRefresh,
     required this.onDescriptionRefresh,
-    required this.onMigrate,
+    this.onMigrate,
     this.hideChaptersPane = false,
   });
   final SeriesInfoExpansion expansion;
@@ -65,7 +66,7 @@ class BigScreenMangaDetails extends HookConsumerWidget {
   final int mangaId;
   final AsyncValueSetter<bool> onListRefresh;
   final AsyncValueSetter<bool> onDescriptionRefresh;
-  final AsyncCallback onMigrate;
+  final AsyncCallback? onMigrate;
   final AsyncValueSetter<bool> onRefresh;
   final ValueNotifier<Map<int, ChapterDto>> selectedChapters;
   final AsyncValue<List<MangaChapterListEntry>?> chapterList;
@@ -85,6 +86,8 @@ class BigScreenMangaDetails extends HookConsumerWidget {
     final moreButtonKey = useMemoized(GlobalKey.new);
     final filterFocus = useMemoized(FocusNode.new);
     useEffect(() => filterFocus.dispose, [filterFocus]);
+    final chapterCountFocus = useMemoized(FocusNode.new);
+    useEffect(() => chapterCountFocus.dispose, [chapterCountFocus]);
 
     final rawChapters = ref.watch(mangaChapterListProvider(mangaId: mangaId));
     final totalCount = rawChapters.value?.length ?? 0;
@@ -93,9 +96,7 @@ class BigScreenMangaDetails extends HookConsumerWidget {
     final onDeviceBytes =
         ref.watch(offlineMangaBytesProvider(mangaId: mangaId)).value ?? 0;
     final filterCount =
-        (ref.watch(mangaChapterFilterUnreadProvider) != null ? 1 : 0) +
-        (ref.watch(mangaChapterFilterDownloadedProvider) != null ? 1 : 0) +
-        (ref.watch(mangaChapterFilterBookmarkedProvider) != null ? 1 : 0) +
+        ref.watch(mangaChapterFilterCountProvider(mangaId: mangaId)) +
         ((ref
                     .watch(mangaPreferredScanlatorsProvider(mangaId: mangaId))
                     .isNotEmpty &&
@@ -145,29 +146,39 @@ class BigScreenMangaDetails extends HookConsumerWidget {
       refocus: refocus,
     );
 
-    Future<void> openFilterPanel() async {
+    Future<void> openFilterPanel(
+      FocusNode returnFocus, [
+      int initialTabIndex = 0,
+    ]) async {
       final box =
           filterButtonKey.currentContext?.findRenderObject() as RenderBox?;
       if (box == null) return;
       final rect = box.localToGlobal(Offset.zero) & box.size;
+      final hadFocus = returnFocus.hasFocus;
+      const panelWidth = 340.0;
       await showMenu<void>(
         context: context,
         position: menuAnchorForRect(
           context,
-          Rect.fromLTWH(rect.right - 300, rect.bottom + 6, 0, 0),
+          Rect.fromLTWH(rect.left, rect.bottom + 6, rect.width, 0),
         ),
-        shape: Theme.of(context).popupMenuTheme.shape ??
+        constraints: const BoxConstraints(maxWidth: panelWidth),
+        shape:
+            Theme.of(context).popupMenuTheme.shape ??
             RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
         items: [
           _FilterPanelEntry(
-            panelWidth: 300,
+            panelWidth: panelWidth,
             panelHeight: 420,
-            child: MangaChapterOrganizer(mangaId: mangaId),
+            child: MangaChapterOrganizer(
+              mangaId: mangaId,
+              initialTabIndex: initialTabIndex,
+            ),
           ),
         ],
         popUpAnimationStyle: context.motionStyle,
       );
-      if (context.mounted) filterFocus.requestFocus();
+      if (context.mounted && hadFocus) returnFocus.requestFocus();
     }
 
     final chapterEntries = chapterList.value;
@@ -204,8 +215,12 @@ class BigScreenMangaDetails extends HookConsumerWidget {
                             ProviderScope.containerOf(context, listen: false),
                             mangaId,
                           )),
-                      addMangaToLibrary: (() =>
-                          addMangaToLibraryWithCategory(ref, context, manga)),
+                      addMangaToLibrary: (() => addMangaToLibraryWithCategory(
+                        ref,
+                        context,
+                        manga,
+                        allowMigration: onMigrate != null,
+                      )),
                       refresh: () => onDescriptionRefresh(false),
                     ),
                     if (manga.title.isNotBlank)
@@ -219,204 +234,225 @@ class BigScreenMangaDetails extends HookConsumerWidget {
             const VerticalDivider(width: 0),
             Expanded(
               flex: wide ? 50 : (desktop ? 45 : 1),
-              child: chapterList.showUiWhenData(context, (data) {
-              if (data.isNotBlank) {
-                final ordered = [
-                  for (final e in chapterEntries!)
-                    if (e is MangaChapterEntry) e.chapter,
-                ];
-                final orderedIds = [for (final c in ordered) c.id];
-                final bulk =
-                    ref
-                        .watch(
-                          mangaChapterListForBulkActionsProvider(
-                            mangaId: mangaId,
-                          ),
-                        )
-                        .value ??
-                    ordered;
-
-                void selectRange(int fromId, int toId) {
-                  final from = orderedIds.indexOf(fromId);
-                  final to = orderedIds.indexOf(toId);
-                  if (from < 0 || to < 0) return;
-                  final lo = from < to ? from : to;
-                  final hi = from < to ? to : from;
-                  selectedChapters.value = {
-                    for (var i = lo; i <= hi; i++) ordered[i].id: ordered[i],
-                  };
-                }
-
-                void onRowTap(ChapterDto chapter, bool shift) {
-                  if (!selecting && !shift) {
-                    ReaderRoute(
-                      mangaId: manga.id,
-                      chapterId: chapter.id,
-                      showReaderLayoutAnimation: true,
-                    ).push(context);
-                    return;
-                  }
-                  final anchorId = anchor.value;
-                  if (shift && anchorId != null && anchorId != chapter.id) {
-                    selectRange(anchorId, chapter.id);
-                    return;
-                  }
-                  toggleSelect(chapter);
-                  anchor.value = chapter.id;
-                }
-
-                return Column(
-                  children: [
-                    selecting
-                        ? ChapterSelectionHeader(
-                            selected: selection.values.toList(),
-                            ordered: ordered,
-                            bulk: bulk,
-                            anchorId: anchor.value,
-                            desktop: wide,
-                            seriesUrl: manga.realUrl,
-                            moreButtonKey: moreButtonKey,
-                            onClear: () {
-                              selectedChapters.value = {};
-                              anchor.value = null;
-                            },
-                            onSelectAll: () => selectedChapters.value = {
-                              for (final c in ordered) c.id: c,
-                            },
-                            refresh: barRefresh,
-                            onSelect: (next, anchorId) {
-                              selectedChapters.value = next;
-                              anchor.value = anchorId;
-                            },
-                          )
-                        : _ChapterHeader(
-                            mangaId: mangaId,
-                            totalCount: totalCount == 0
-                                ? chapterCount
-                                : totalCount,
-                            unreadCount: unreadCount,
-                            onDeviceBytes: onDeviceBytes,
-                            filterCount: filterCount,
-                            desktop: wide,
-                            filterButtonKey: filterButtonKey,
-                            filterFocus: filterFocus,
-                            onRefresh: () => onRefresh(true),
-                            onFilter: openFilterPanel,
-                          ),
-                    Expanded(
-                      child: listMode == ChapterListMode.grid
-                          ? GridView.builder(
-                              physics: const AlwaysScrollableScrollPhysics(),
-                              padding: EdgeInsets.fromLTRB(
-                                16,
-                                8,
-                                16,
-                                context.usesDesktopShell ? 16 : 80,
-                              ).onDesktopPageLine(context),
-                              gridDelegate:
-                                  const SliverGridDelegateWithMaxCrossAxisExtent(
-                                    maxCrossAxisExtent: 64,
-                                    mainAxisSpacing: 8,
-                                    crossAxisSpacing: 8,
-                                  ),
-                              itemCount: chapterEntries.length,
-                              itemBuilder: (context, index) {
-                                final entry = chapterEntries[index];
-                                return switch (entry) {
-                                  MangaChapterEntry() => ChapterGridTile(
-                                    key: ValueKey('${entry.chapter.id}'),
-                                    manga: manga,
-                                    chapter: entry.chapter,
-                                    isSelected: selection.containsKey(
-                                      entry.chapter.id,
-                                    ),
-                                    canTapSelect: selecting,
-                                    toggleSelect: (chapter) {
-                                      toggleSelect(chapter);
-                                      anchor.value = chapter.id;
-                                    },
-                                    onRowTap: (shift) =>
-                                        onRowTap(entry.chapter, shift),
-                                    onSecondaryTapAt: (pos) => openMenu(
-                                      menuAnchorForPoint(context, pos),
-                                      entry.chapter,
-                                      ordered,
-                                      bulk,
-                                      () {},
-                                    ),
-                                  ),
-                                  MissingChaptersEntry() =>
-                                    MissingChaptersGridTile(
-                                      key: ValueKey('missing-${entry.id}'),
-                                      count: entry.count,
-                                    ),
-                                };
-                              },
-                            )
-                          : ScrollablePositionedList.builder(
-                        key: ValueKey(wide),
-                        initialScrollIndex: restoreIndex.value ?? 0,
-                        itemPositionsListener: itemPositionsListener,
-                        physics: const AlwaysScrollableScrollPhysics(),
-                        itemBuilder: (context, index) {
-                          if (chapterEntries.length == index) {
-                            return wide
-                                ? const SizedBox(height: 16)
-                                : const ListTile();
-                          }
-                          final entry = chapterEntries[index];
-                          return switch (entry) {
-                            MangaChapterEntry() => ChapterListTile(
-                              key: ValueKey('${entry.chapter.id}'),
-                              manga: manga,
-                              chapter: entry.chapter,
-                              updateData: () => onListRefresh(false),
-                              isSelected: selection.containsKey(
-                                entry.chapter.id,
-                              ),
-                              canTapSelect: selecting,
-                              toggleSelect: toggleSelect,
-                              desktop: wide,
-                              selectionMode: selecting,
-                              isCurrent: entry.chapter.id == currentId,
-                              onRowTap: (shift) =>
-                                  onRowTap(entry.chapter, shift),
-                              onSecondaryTapAt: (pos) => openMenu(
-                                menuAnchorForPoint(context, pos),
-                                entry.chapter,
-                                ordered,
-                                bulk,
-                                () {},
-                              ),
-                              onOpenMenu: (rect, refocus) => openMenu(
-                                rect,
-                                entry.chapter,
-                                ordered,
-                                bulk,
-                                refocus,
-                              ),
-                            ),
-                            MissingChaptersEntry() => MissingChaptersListTile(
-                              key: ValueKey('missing-${entry.id}'),
-                              count: entry.count,
-                            ),
-                          };
-                        },
-                        itemCount: chapterEntries.length + 1,
-                      ),
+              child: chapterList.showUiWhenData(
+                context,
+                (data) {
+                  final chapterHeader = _ChapterHeader(
+                    mangaId: mangaId,
+                    totalCount: totalCount == 0 ? chapterCount : totalCount,
+                    unreadCount: unreadCount,
+                    onDeviceBytes: onDeviceBytes,
+                    filterCount: filterCount,
+                    desktop: wide,
+                    filterButtonKey: filterButtonKey,
+                    filterFocus: filterFocus,
+                    chapterCountFocus: chapterCountFocus,
+                    onRefresh: () => onRefresh(true),
+                    onFilter: () => openFilterPanel(filterFocus),
+                    onSort: () => openFilterPanel(
+                      chapterCountFocus,
+                      MangaChapterOrganizer.sortTabIndex,
                     ),
-                  ],
-                );
-              } else {
-                return Emoticons(
-                  title: context.l10n.noChaptersFound,
-                  button: TextButton(
-                    onPressed: () => onListRefresh(true),
-                    child: Text(context.l10n.refresh),
-                  ),
-                );
-              }
-            }, refresh: () => onRefresh(false)),
+                  );
+                  final emptyState = Emoticons(
+                    title: context.l10n.noChaptersFound,
+                    button: TextButton(
+                      onPressed: () => onListRefresh(true),
+                      child: Text(context.l10n.refresh),
+                    ),
+                  );
+                  if (data.isNotBlank) {
+                    final ordered = [
+                      for (final e in chapterEntries!)
+                        if (e is MangaChapterEntry) e.chapter,
+                    ];
+                    final orderedIds = [for (final c in ordered) c.id];
+                    final bulk =
+                        ref
+                            .watch(
+                              mangaChapterListForBulkActionsProvider(
+                                mangaId: mangaId,
+                              ),
+                            )
+                            .value ??
+                        ordered;
+
+                    void selectRange(int fromId, int toId) {
+                      final from = orderedIds.indexOf(fromId);
+                      final to = orderedIds.indexOf(toId);
+                      if (from < 0 || to < 0) return;
+                      final lo = from < to ? from : to;
+                      final hi = from < to ? to : from;
+                      selectedChapters.value = {
+                        for (var i = lo; i <= hi; i++)
+                          ordered[i].id: ordered[i],
+                      };
+                    }
+
+                    void onRowTap(ChapterDto chapter, bool shift) {
+                      if (!selecting && !shift) {
+                        ReaderRoute(
+                          mangaId: manga.id,
+                          chapterId: chapter.id,
+                          showReaderLayoutAnimation: true,
+                        ).push(context);
+                        return;
+                      }
+                      final anchorId = anchor.value;
+                      if (shift && anchorId != null && anchorId != chapter.id) {
+                        selectRange(anchorId, chapter.id);
+                        return;
+                      }
+                      toggleSelect(chapter);
+                      anchor.value = chapter.id;
+                    }
+
+                    return Column(
+                      children: [
+                        selecting
+                            ? ChapterSelectionHeader(
+                                selected: selection.values.toList(),
+                                ordered: ordered,
+                                bulk: bulk,
+                                anchorId: anchor.value,
+                                desktop: wide,
+                                seriesUrl: manga.realUrl,
+                                moreButtonKey: moreButtonKey,
+                                onClear: () {
+                                  selectedChapters.value = {};
+                                  anchor.value = null;
+                                },
+                                onSelectAll: () => selectedChapters.value = {
+                                  for (final c in ordered) c.id: c,
+                                },
+                                refresh: barRefresh,
+                                onSelect: (next, anchorId) {
+                                  selectedChapters.value = next;
+                                  anchor.value = anchorId;
+                                },
+                              )
+                            : chapterHeader,
+                        Expanded(
+                          child: listMode == ChapterListMode.grid
+                              ? GridView.builder(
+                                  physics:
+                                      const AlwaysScrollableScrollPhysics(),
+                                  padding: EdgeInsets.fromLTRB(
+                                    16,
+                                    8,
+                                    16,
+                                    context.usesDesktopShell ? 16 : 80,
+                                  ).onDesktopPageLine(context),
+                                  gridDelegate:
+                                      const SliverGridDelegateWithMaxCrossAxisExtent(
+                                        maxCrossAxisExtent: 64,
+                                        mainAxisSpacing: 8,
+                                        crossAxisSpacing: 8,
+                                      ),
+                                  itemCount: chapterEntries.length,
+                                  itemBuilder: (context, index) {
+                                    final entry = chapterEntries[index];
+                                    return switch (entry) {
+                                      MangaChapterEntry() => ChapterGridTile(
+                                        key: ValueKey('${entry.chapter.id}'),
+                                        manga: manga,
+                                        chapter: entry.chapter,
+                                        isSelected: selection.containsKey(
+                                          entry.chapter.id,
+                                        ),
+                                        canTapSelect: selecting,
+                                        toggleSelect: (chapter) {
+                                          toggleSelect(chapter);
+                                          anchor.value = chapter.id;
+                                        },
+                                        onRowTap: (shift) =>
+                                            onRowTap(entry.chapter, shift),
+                                        onSecondaryTapAt: (pos) => openMenu(
+                                          menuAnchorForPoint(context, pos),
+                                          entry.chapter,
+                                          ordered,
+                                          bulk,
+                                          () {},
+                                        ),
+                                      ),
+                                      MissingChaptersEntry() =>
+                                        MissingChaptersGridTile(
+                                          key: ValueKey('missing-${entry.id}'),
+                                          count: entry.count,
+                                        ),
+                                    };
+                                  },
+                                )
+                              : ScrollablePositionedList.builder(
+                                  key: ValueKey(wide),
+                                  initialScrollIndex: restoreIndex.value ?? 0,
+                                  itemPositionsListener: itemPositionsListener,
+                                  physics:
+                                      const AlwaysScrollableScrollPhysics(),
+                                  itemBuilder: (context, index) {
+                                    if (chapterEntries.length == index) {
+                                      return wide
+                                          ? const SizedBox(height: 16)
+                                          : const ListTile();
+                                    }
+                                    final entry = chapterEntries[index];
+                                    return switch (entry) {
+                                      MangaChapterEntry() => ChapterListTile(
+                                        key: ValueKey('${entry.chapter.id}'),
+                                        manga: manga,
+                                        chapter: entry.chapter,
+                                        updateData: () => onListRefresh(false),
+                                        isSelected: selection.containsKey(
+                                          entry.chapter.id,
+                                        ),
+                                        canTapSelect: selecting,
+                                        toggleSelect: toggleSelect,
+                                        desktop: wide,
+                                        selectionMode: selecting,
+                                        isCurrent:
+                                            entry.chapter.id == currentId,
+                                        onRowTap: (shift) =>
+                                            onRowTap(entry.chapter, shift),
+                                        onSecondaryTapAt: (pos) => openMenu(
+                                          menuAnchorForPoint(context, pos),
+                                          entry.chapter,
+                                          ordered,
+                                          bulk,
+                                          () {},
+                                        ),
+                                        onOpenMenu: (rect, refocus) => openMenu(
+                                          rect,
+                                          entry.chapter,
+                                          ordered,
+                                          bulk,
+                                          refocus,
+                                        ),
+                                      ),
+                                      MissingChaptersEntry() =>
+                                        MissingChaptersListTile(
+                                          key: ValueKey('missing-${entry.id}'),
+                                          count: entry.count,
+                                        ),
+                                    };
+                                  },
+                                  itemCount: chapterEntries.length + 1,
+                                ),
+                        ),
+                      ],
+                    );
+                  } else {
+                    if (totalCount == 0) return emptyState;
+                    return Column(
+                      children: [
+                        chapterHeader,
+                        Expanded(child: emptyState),
+                      ],
+                    );
+                  }
+                },
+                refresh: () => onRefresh(false),
+                skipLoadingOnReload: true,
+              ),
             ),
           ],
         ],
@@ -435,8 +471,10 @@ class _ChapterHeader extends StatelessWidget {
     required this.desktop,
     required this.filterButtonKey,
     required this.filterFocus,
+    required this.chapterCountFocus,
     required this.onRefresh,
     required this.onFilter,
+    required this.onSort,
   });
   final int mangaId;
   final int totalCount;
@@ -446,8 +484,10 @@ class _ChapterHeader extends StatelessWidget {
   final bool desktop;
   final GlobalKey filterButtonKey;
   final FocusNode filterFocus;
+  final FocusNode chapterCountFocus;
   final VoidCallback onRefresh;
   final VoidCallback onFilter;
+  final VoidCallback onSort;
   @override
   Widget build(BuildContext context) {
     final cs = context.theme.colorScheme;
@@ -460,7 +500,10 @@ class _ChapterHeader extends StatelessWidget {
     if (filterCount > 0) {
       subline.write(' · ${context.l10n.filtered}');
     }
-    Widget filterIcon = Icon(FluentIcons.filter_24_regular, size: desktop ? 20 : 24);
+    Widget filterIcon = Icon(
+      FluentIcons.filter_24_regular,
+      size: desktop ? 20 : 24,
+    );
     if (filterCount > 0) {
       filterIcon = Badge.count(
         count: filterCount,
@@ -496,25 +539,48 @@ class _ChapterHeader extends StatelessWidget {
             ),
           );
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 14, 8, 10)
-          .onDesktopPageLine(context, top: true),
+      padding:
+          EdgeInsetsDirectional.fromSTEB(16, 14, 8, 10)
+              .resolve(Directionality.of(context))
+              .onDesktopPageLine(context, top: true) -
+          const EdgeInsetsDirectional.only(
+            start: 8,
+          ).resolve(Directionality.of(context)),
       child: Row(
         children: [
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  context.l10n.noOfChapters(totalCount),
-                  style: context.textTheme.titleMedium,
-                ),
-                Text(
-                  subline.toString(),
-                  style: context.textTheme.bodySmall?.copyWith(
-                    color: cs.onSurfaceVariant,
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: MergeSemantics(
+                child: Semantics(
+                  button: true,
+                  child: InkWell(
+                    focusNode: chapterCountFocus,
+                    borderRadius: KBorderRadius.r8.radius,
+                    onTap: onSort,
+                    child: Padding(
+                      padding: const EdgeInsetsDirectional.symmetric(
+                        horizontal: 8,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            context.l10n.noOfChapters(totalCount),
+                            style: context.textTheme.titleMedium,
+                          ),
+                          Text(
+                            subline.toString(),
+                            style: context.textTheme.bodySmall?.copyWith(
+                              color: cs.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
-              ],
+              ),
             ),
           ),
           ChapterListModeToggle(mangaId: mangaId),
@@ -522,7 +588,10 @@ class _ChapterHeader extends StatelessWidget {
           if (desktop)
             TextButton.icon(
               onPressed: onRefresh,
-              icon: const Icon(FluentIcons.arrow_clockwise_24_regular, size: 20),
+              icon: const Icon(
+                FluentIcons.arrow_clockwise_24_regular,
+                size: 20,
+              ),
               label: Text(context.l10n.refresh),
             )
           else

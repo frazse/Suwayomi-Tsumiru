@@ -44,7 +44,7 @@ import 'manga_rating_bar.dart';
 import 'manga_user_tags_row.dart';
 import 'series_header.dart';
 import 'series_info_column.dart';
-import 'tag_actions_menu.dart';
+import 'series_search_links.dart';
 
 MarkdownStyleSheet _markdownStyleSheetFromTheme(ThemeData theme) {
   return MarkdownStyleSheet(
@@ -112,13 +112,13 @@ class MangaDescription extends HookConsumerWidget {
     required this.removeMangaFromLibrary,
     required this.addMangaToLibrary,
     required this.refresh,
-    required this.onMigrate,
+    this.onMigrate,
     this.expansion,
   });
   final SeriesInfoExpansion? expansion;
   final MangaDto manga;
   final AsyncCallback refresh;
-  final AsyncCallback onMigrate;
+  final AsyncCallback? onMigrate;
   final AsyncCallback removeMangaFromLibrary;
   final AsyncCallback addMangaToLibrary;
 
@@ -139,40 +139,47 @@ class MangaDescription extends HookConsumerWidget {
     final cs = context.theme.colorScheme;
     final surface = context.theme.scaffoldBackgroundColor;
     final inLibrary = manga.user.inLibrary.ifNull();
+    final libraryToggleInFlight = useRef(false);
     final moreKey = useMemoized(
       () => GlobalKey<PopupMenuButtonState<String>>(),
     );
     Future<void> toggleLibrary() async {
-      if (inLibrary) {
-        final confirmed = await showDialog<bool>(
-          context: context,
-          builder: (dialogContext) => AlertDialog(
-            title: Text(context.l10n.removeFromLibrary),
-            content: Text(context.l10n.duplicatesRemoveConfirm(1)),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(dialogContext).pop(false),
-                child: Text(context.l10n.cancel),
-              ),
-              TextButton(
-                onPressed: () => Navigator.of(dialogContext).pop(true),
-                child: Text(context.l10n.remove),
-              ),
-            ],
-          ),
-          animationStyle: context.motionStyle,
-        );
-        if (confirmed != true || !context.mounted) return;
-      }
-      final val = await AsyncValue.guard(() async {
+      if (libraryToggleInFlight.value) return;
+      libraryToggleInFlight.value = true;
+      try {
         if (inLibrary) {
-          await removeMangaFromLibrary();
-        } else {
-          await addMangaToLibrary();
+          final confirmed = await showDialog<bool>(
+            context: context,
+            builder: (dialogContext) => AlertDialog(
+              title: Text(context.l10n.removeFromLibrary),
+              content: Text(context.l10n.duplicatesRemoveConfirm(1)),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(false),
+                  child: Text(context.l10n.cancel),
+                ),
+                TextButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(true),
+                  child: Text(context.l10n.remove),
+                ),
+              ],
+            ),
+            animationStyle: context.motionStyle,
+          );
+          if (confirmed != true || !context.mounted) return;
         }
-        await refresh();
-      });
-      if (context.mounted) val.showToastOnError(ref.read(toastProvider));
+        final val = await AsyncValue.guard(() async {
+          if (inLibrary) {
+            await removeMangaFromLibrary();
+          } else {
+            await addMangaToLibrary();
+          }
+          await refresh();
+        });
+        if (context.mounted) val.showToastOnError(ref.read(toastProvider));
+      } finally {
+        libraryToggleInFlight.value = false;
+      }
     }
 
     final prediction = ref.watch(mangaNextUpdateProvider(mangaId: manga.id));
@@ -274,11 +281,13 @@ class MangaDescription extends HookConsumerWidget {
                 ...manga.genre
                     .where((e) => e.isNotBlank)
                     .map<Widget>(
-                      (e) => Builder(
-                        builder: (chipContext) => _SeriesGenreChip(
-                          label: e,
-                          onTap: () =>
-                              showTagActionsMenu(chipContext, ref, tag: e),
+                      (e) => _SeriesGenreChip(
+                        label: e,
+                        onTap: () => openSeriesFilterSearch(
+                          ref,
+                          manga,
+                          key: 'tag',
+                          value: e,
                         ),
                       ),
                     ),
@@ -293,8 +302,12 @@ class MangaDescription extends HookConsumerWidget {
               tags: manga.genre.where((e) => e.isNotBlank).toList(),
               leading: AddUserTagChip(mangaId: manga.id),
               onExpand: toggleExpanded,
-              onTagTap: (chipContext, tag) =>
-                  showTagActionsMenu(chipContext, ref, tag: tag),
+              onTagTap: (tag) => openSeriesFilterSearch(
+                ref,
+                manga,
+                key: 'tag',
+                value: tag,
+              ),
             ),
           ),
       ],
@@ -413,6 +426,14 @@ class MangaDescription extends HookConsumerWidget {
                       onCoverPressed: () => openCoverViewer(context, manga),
                       onTitleClicked: (query) =>
                           openGlobalSearch(context, query: query),
+                      onAuthorClicked: (author) => openSeriesFilterSearch(
+                        ref,
+                        manga,
+                        key: 'author',
+                        value: author,
+                      ),
+                      onAuthorCopied: (author) =>
+                          copySeriesText(context, ref, author),
                       belowStatus: soonWidget,
                       titleMaxLines: null,
                     ),
@@ -499,7 +520,7 @@ class MangaDescription extends HookConsumerWidget {
                                     animationStyle: context.motionStyle,
                                   );
                                 case 'migrate':
-                                  await onMigrate();
+                                  await onMigrate?.call();
                                 case 'web':
                                   openServerWebView(
                                     context,
@@ -516,13 +537,14 @@ class MangaDescription extends HookConsumerWidget {
                                   label: context.l10n.categories,
                                 ),
                               ),
-                              PopupMenuItem(
-                                value: 'migrate',
-                                child: ChapterMenuRow(
-                                  icon: FluentIcons.arrow_swap_24_regular,
-                                  label: context.l10n.migrate,
+                              if (onMigrate != null)
+                                PopupMenuItem(
+                                  value: 'migrate',
+                                  child: ChapterMenuRow(
+                                    icon: FluentIcons.arrow_swap_24_regular,
+                                    label: context.l10n.migrate,
+                                  ),
                                 ),
-                              ),
                               if (manga.realUrl.isNotBlank)
                                 PopupMenuItem(
                                   value: 'web',
@@ -568,7 +590,7 @@ class MangaDescription extends HookConsumerWidget {
               ),
             ],
           ),
-        MangaUserTagsRow(mangaId: manga.id),
+        MangaUserTagsRow(manga: manga),
       ],
     );
   }
@@ -717,7 +739,7 @@ class CollapsedSeriesTags extends StatelessWidget {
   final List<String> tags;
   final Widget leading;
   final VoidCallback onExpand;
-  final void Function(BuildContext, String) onTagTap;
+  final ValueChanged<String> onTagTap;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
@@ -757,12 +779,7 @@ class CollapsedSeriesTags extends StatelessWidget {
           leading,
           for (final tag in tags.take(count)) ...[
             const SizedBox(width: 8),
-            Builder(
-              builder: (chipContext) => _SeriesGenreChip(
-                label: tag,
-                onTap: () => onTagTap(chipContext, tag),
-              ),
-            ),
+            _SeriesGenreChip(label: tag, onTap: () => onTagTap(tag)),
           ],
           if (count < tags.length) ...[
             const SizedBox(width: 8),
@@ -800,14 +817,14 @@ class CollapsedSeriesTags extends StatelessWidget {
   );
 }
 
-class _SeriesGenreChip extends StatelessWidget {
+class _SeriesGenreChip extends ConsumerWidget {
   const _SeriesGenreChip({required this.label, required this.onTap});
 
   final String label;
   final VoidCallback onTap;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final cs = Theme.of(context).colorScheme;
     return HoverTapTarget(
       builder: (context, hovered) => Stack(
@@ -828,6 +845,8 @@ class _SeriesGenreChip extends StatelessWidget {
               child: InkWell(
                 borderRadius: BorderRadius.circular(999),
                 onTap: onTap,
+                onLongPress: () => copySeriesText(context, ref, label),
+                onSecondaryTap: () => copySeriesText(context, ref, label),
               ),
             ),
           ),

@@ -43,6 +43,9 @@ android {
     compileSdk 37 // flutter_local_notifications 23 compiles against API 37
     ndkVersion "28.2.13676358"
     namespace "io.github.aaronbamblett.tsumiru"
+    dependenciesInfo {
+        includeInApk = false
+    }
     compileOptions {
         // Required by flutter_local_notifications (uses java.time on older APIs).
         coreLibraryDesugaringEnabled true
@@ -94,7 +97,9 @@ android {
    }
    buildTypes {
        release {
-           signingConfig signingConfigs.release
+           if (keystorePropertiesFile.exists()) {
+               signingConfig signingConfigs.release
+           }
        }
    }
 }
@@ -110,6 +115,7 @@ flutter {
 }
 
 dependencies {
+    implementation 'ca.mpreg:imagedecoder:18'
     coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.5'
     // In-process libavif + libdav1d decoder (handles AV1 High / yuv444p without Android HeifDecoderImpl)
     implementation 'org.aomedia.avif.android:avif:1.3.0.841110fd'

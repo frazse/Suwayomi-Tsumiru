@@ -106,6 +106,19 @@ Color readDimColor(BuildContext context) {
 }
 
 /// Colors over cover art remain independent of the app theme.
+/// Fixed reader highlights selected by the user or applied over artwork.
+abstract final class PanelColors {
+  static const cyan = Color(0xFF22D3EE);
+  static const amber = Color(0xFFFBBF24);
+  static const red = Color(0xFFF87171);
+  static const fallbackAccent = Colors.indigoAccent;
+  static const dimmed = Colors.amber;
+  static const labelSurface = Color(0xaf000000);
+  static const panelShade = Color(0x91000000);
+  static const inactive = Color(0xaa141622);
+  static const statusSurface = Color(0xd7121420);
+}
+
 abstract final class OnImage {
   static const text = Colors.white;
   static const shadow = Colors.black;
