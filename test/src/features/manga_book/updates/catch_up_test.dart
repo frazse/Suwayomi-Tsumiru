@@ -1088,9 +1088,17 @@ void main() {
               builder: (context, state, child) =>
                   GlobalShortcutHost(child: child),
               routes: [
-                GoRoute(
-                  path: '/',
-                  builder: (context, state) => const Scaffold(body: CatchUpTab()),
+                // The app pushes the reader above the branch navigator. Its
+                // child route stays current while the outer shell disables tickers.
+                ShellRoute(
+                  builder: (_, _, child) => child,
+                  routes: [
+                    GoRoute(
+                      path: '/',
+                      builder: (context, state) =>
+                          const Scaffold(body: CatchUpTab()),
+                    ),
+                  ],
                 ),
                 GoRoute(
                   path: '/reader/:mangaId',

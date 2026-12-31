@@ -1113,6 +1113,8 @@ class UpdatesScreen extends HookConsumerWidget {
       keys: [context.reduceMotion],
     );
     useListenable(tabController);
+    final updatesVisible =
+        markSeenOnLifecycle || ref.watch(updatesTabSelectedProvider);
     final isCatchUpTab = tabController.index == 1;
     final isAutoReadTab = tabController.index == 2;
     useEffect(() {
@@ -1585,7 +1587,7 @@ class UpdatesScreen extends HookConsumerWidget {
             controller: tabController,
             children: [
               allUpdatesView,
-              CatchUpTab(selected: isCatchUpTab),
+              CatchUpTab(selected: updatesVisible && isCatchUpTab),
               const AutoReadTab(),
             ],
           );

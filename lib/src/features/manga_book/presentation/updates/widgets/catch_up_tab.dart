@@ -86,13 +86,11 @@ class _CatchUpTabState extends ConsumerState<CatchUpTab>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    // A reader pushed above the shell disables tickers while this nested
+    // route remains current. Only an explicit tab change resets the selection.
     final activeNow = _isTabActive(context);
     if (activeNow && !_wasTabActive) {
       _restoreFocusedOrPendingOnReturn();
-    } else if (_wasTabActive &&
-        !activeNow &&
-        (ModalRoute.of(context)?.isCurrent ?? true)) {
-      _resetEntryFocus();
     }
     _wasTabActive = activeNow;
   }
